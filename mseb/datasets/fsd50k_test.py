@@ -17,10 +17,12 @@ from unittest import mock
 
 from absl.testing import absltest
 from absl.testing import flagsaver
+from etils import epath
 from mseb import types
 from mseb.datasets import fsd50k
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 from pyarrow import parquet as pq
 from scipy.io import wavfile
 
@@ -252,9 +254,53 @@ class FSD50KDatasetTest(absltest.TestCase):
         'waveform': [np.ones(160, dtype=np.float32)],
         'sample_rate': [16000],
     }).to_parquet(os.path.join(self.testdata_dir.full_path, 'test.parquet'))
+    commercial_dir = self.create_tempdir().full_path
+    os.makedirs(os.path.join(commercial_dir, 'labels'))
+    with open(
+        os.path.join(self.testdata_dir.full_path, 'labels', 'vocabulary.csv')
+    ) as src, open(
+        os.path.join(commercial_dir, 'labels', 'vocabulary.csv'), 'w'
+    ) as dst:
+      dst.write(src.read())
+    commercial_table = pa.Table.from_pydict(
+        {
+            'fname': [37199],
+            'labels': ['Music'],
+            'waveform': [[0.1, 0.2]],
+            'sample_rate': [16000],
+        },
+        schema=pa.schema(
+            [
+                ('fname', pa.int64()),
+                ('labels', pa.string()),
+                ('waveform', pa.list_(pa.float32())),
+                ('sample_rate', pa.int64()),
+            ],
+            metadata={
+                fsd50k.COMMERCIAL_ONLY_PARQUET_METADATA_KEY: (
+                    fsd50k.COMMERCIAL_ONLY_PARQUET_METADATA_VALUE
+                )
+            },
+        ),
+    )
+    pq.write_table(
+        commercial_table, os.path.join(commercial_dir, 'test.parquet')
+    )
     with flagsaver.flagsaver(dataset_basepath=None):
       with mock.patch.object(
-          fsd50k, 'DEFAULT_BASE_PATH', self.testdata_dir.full_path
+          fsd50k, 'DEFAULT_COMMERCIAL_BASE_PATH', commercial_dir
+      ):
+        with mock.patch.object(
+            fsd50k.FSD50KCommercialDataset,
+            '_DEFAULT_BASE_PATH',
+            commercial_dir,
+        ):
+          dataset = fsd50k.FSD50KCommercialDataset(split='test')
+          self.assertEqual(dataset.base_path, commercial_dir)
+      with mock.patch.object(
+          fsd50k.FSD50KDataset,
+          '_DEFAULT_BASE_PATH',
+          self.testdata_dir.full_path,
       ):
         dataset = fsd50k.FSD50KDataset(split='test')
         self.assertEqual(dataset.base_path, self.testdata_dir.full_path)
@@ -265,27 +311,162 @@ class FSD50KDatasetTest(absltest.TestCase):
   ):
     empty_dir = self.create_tempdir().full_path
     with flagsaver.flagsaver(dataset_basepath=None):
-      with mock.patch.object(fsd50k, 'DEFAULT_BASE_PATH', empty_dir):
+      with mock.patch.object(
+          fsd50k.FSD50KCommercialDataset, '_DEFAULT_BASE_PATH', empty_dir
+      ):
+        with self.assertRaises(FileNotFoundError):
+          fsd50k.FSD50KCommercialDataset(split='test')
+      with mock.patch.object(
+          fsd50k.FSD50KDataset, '_DEFAULT_BASE_PATH', empty_dir
+      ):
         with self.assertRaises(FileNotFoundError):
           fsd50k.FSD50KDataset(split='test')
-        mock_download.assert_not_called()
+      mock_download.assert_not_called()
+
+  @mock.patch.object(fsd50k, '_PARQUET_BATCH_SIZE', 1)
+  def test_dataset_and_commercial_dataset_cache_guards(self):
+    unfiltered_dir = self.create_tempdir().full_path
+    os.makedirs(os.path.join(unfiltered_dir, 'labels'))
+    with open(
+        os.path.join(self.testdata_dir.full_path, 'labels', 'vocabulary.csv')
+    ) as src, open(
+        os.path.join(unfiltered_dir, 'labels', 'vocabulary.csv'), 'w'
+    ) as dst:
+      dst.write(src.read())
+    pd.DataFrame({
+        'fname': [37199, 253463],
+        'labels': ['Music', 'Music'],
+        'waveform': [np.ones(160, dtype=np.float32)] * 2,
+        'sample_rate': [16000] * 2,
+    }).to_parquet(os.path.join(unfiltered_dir, 'test.parquet'))
+
+    full_ds = fsd50k.FSD50KDataset(split='test', base_path=unfiltered_dir)
+    self.assertEqual(list(full_ds.get_task_data()['fname']), [37199, 253463])
+    self.assertEqual(full_ds.metadata.version, fsd50k.FULL_VERSION)
+    self.assertIn(
+        'per-clip Creative Commons licenses', full_ds.metadata.license
+    )
+
+    with self.assertRaisesRegex(ValueError, 'not marked as commercial-only'):
+      fsd50k.FSD50KCommercialDataset(split='test', base_path=unfiltered_dir)
+
+    commercial_table = pa.Table.from_pydict(
+        {
+            'fname': [37199, 175151],
+            'labels': ['Music', 'Guitar'],
+            'waveform': [[0.1, 0.2], [0.3, 0.4]],
+            'sample_rate': [16000, 16000],
+        },
+        schema=pa.schema(
+            [
+                ('fname', pa.int64()),
+                ('labels', pa.string()),
+                ('waveform', pa.list_(pa.float32())),
+                ('sample_rate', pa.int64()),
+            ],
+            metadata={
+                fsd50k.COMMERCIAL_ONLY_PARQUET_METADATA_KEY: (
+                    fsd50k.COMMERCIAL_ONLY_PARQUET_METADATA_VALUE
+                )
+            },
+        ),
+    )
+    pq.write_table(
+        commercial_table,
+        os.path.join(self.testdata_dir.full_path, 'test.parquet'),
+    )
+
+    commercial_ds = fsd50k.FSD50KCommercialDataset(
+        split='test', base_path=self.testdata_dir.full_path
+    )
+    self.assertEqual(
+        list(commercial_ds.get_task_data()['fname']), [37199, 175151]
+    )
+    self.assertEqual(commercial_ds.metadata.version, fsd50k.COMMERCIAL_VERSION)
+    self.assertIn(
+        'CC0 1.0, CC BY 3.0, and CC BY 4.0', commercial_ds.metadata.license
+    )
+
+    with self.assertRaisesRegex(ValueError, 'commercial-licensed clips'):
+      fsd50k.FSD50KDataset(split='test', base_path=self.testdata_dir.full_path)
+
+  @mock.patch('mseb.utils.download_from_hf')
+  def test_cache_write_uses_epath_open(self, mock_download):
+    open_calls = []
+    path_cls = type(epath.Path(self.testdata_dir.full_path))
+    orig_open = path_cls.open
+
+    def tracking_open(path_self, mode='r', *args, **kwargs):
+      if str(path_self).endswith('test.parquet') and 'w' in mode:
+        open_calls.append(str(path_self))
+      return orig_open(path_self, mode, *args, **kwargs)
+
+    with mock.patch.object(path_cls, 'open', tracking_open):
+      fsd50k.FSD50KDataset(split='test', base_path=self.testdata_dir.full_path)
+
+    mock_download.assert_called_once()
+    self.assertEqual(
+        open_calls,
+        [os.path.join(self.testdata_dir.full_path, 'test.parquet')],
+    )
+
+  @mock.patch('mseb.utils.download_from_hf')
+  def test_commercial_dataset_fails_closed_without_cache_or_streaming(
+      self, mock_download
+  ):
+    with self.assertRaisesRegex(FileNotFoundError, 'pre-filtered commercial'):
+      fsd50k.FSD50KCommercialDataset(
+          split='test', base_path=self.testdata_dir.full_path
+      )
+    with self.assertRaisesRegex(ValueError, 'does not support streaming=True'):
+      fsd50k.FSD50KCommercialDataset(
+          split='test',
+          base_path=self.testdata_dir.full_path,
+          streaming=True,
+      )
+    mock_download.assert_not_called()
+
+  def test_load_class_labels_defaults_by_dataset(self):
+    commercial_dir = self.create_tempdir().full_path
+    os.makedirs(os.path.join(commercial_dir, 'labels'))
+    with open(
+        os.path.join(commercial_dir, 'labels', 'vocabulary.csv'), 'w'
+    ) as f:
+      f.write('0,CommercialLabel,/m/c\n')
+    with flagsaver.flagsaver(dataset_basepath=None):
+      with mock.patch.object(
+          fsd50k.FSD50KCommercialDataset, '_DEFAULT_BASE_PATH', commercial_dir
+      ):
+        self.assertEqual(
+            fsd50k.FSD50KCommercialDataset.load_class_labels(),
+            ['CommercialLabel'],
+        )
+      with mock.patch.object(
+          fsd50k.FSD50KDataset,
+          '_DEFAULT_BASE_PATH',
+          self.testdata_dir.full_path,
+      ):
+        self.assertEqual(
+            fsd50k.FSD50KDataset.load_class_labels(),
+            [
+                'Electric_guitar',
+                'Guitar',
+                'Plucked_string_instrument',
+                'Musical_instrument',
+                'Music',
+            ],
+        )
 
 
 class DebugIdsTest(absltest.TestCase):
 
   def test_is_member_of_debug_true(self):
-    self.assertTrue(fsd50k.is_member_of_debug('37199'))
-    self.assertTrue(fsd50k.is_member_of_debug('175151'))
-    self.assertTrue(fsd50k.is_member_of_debug('253463'))
-    self.assertTrue(fsd50k.is_member_of_debug('329838'))
-    self.assertTrue(fsd50k.is_member_of_debug('1277'))
-    self.assertTrue(fsd50k.is_member_of_debug(37199))
-    self.assertTrue(fsd50k.is_member_of_debug(175151))
-    self.assertTrue(fsd50k.is_member_of_debug(253463))
-    self.assertTrue(fsd50k.is_member_of_debug(329838))
-    self.assertTrue(fsd50k.is_member_of_debug(1277))
+    for debug_id in ('37199', '175151', '329838', '1277'):
+      self.assertTrue(fsd50k.is_member_of_debug(debug_id))
+      self.assertTrue(fsd50k.is_member_of_debug(int(debug_id)))
 
   def test_is_member_of_debug_false(self):
+    self.assertFalse(fsd50k.is_member_of_debug('253463'))
     self.assertFalse(fsd50k.is_member_of_debug('345111'))
     self.assertFalse(fsd50k.is_member_of_debug('160826'))
     self.assertFalse(fsd50k.is_member_of_debug('420945'))

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import os
 from unittest import mock
 
@@ -20,10 +21,13 @@ from absl.testing import flagsaver
 from absl.testing import parameterized
 from mseb import dataset
 from mseb import types
+from mseb.datasets import fsd50k as fsd50k_dataset
 from mseb.evaluators import clustering_evaluator
 from mseb.tasks.clusterings import fsd50k
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+from pyarrow import parquet as pq
 from scipy.io import wavfile
 
 
@@ -62,12 +66,22 @@ class FSD50KClusteringTest(absltest.TestCase):
     )
 
     # Mock eval.csv for the 'test' split, including single-leaf clips (with and
-    # without propagated ancestors), multi-leaf clips, an empty-field NaN clip,
-    # and a string clip that resolves to zero leaf labels.
+    # without propagated ancestors), non-commercial clip 253463, multi-leaf
+    # clips, an empty-field NaN clip, and a string clip with zero leaf labels.
     eval_data = {
-        'fname': [37199, 175151, 121061, 240186, 999999, 888888, 777777],
+        'fname': [
+            37199,
+            253463,
+            175151,
+            121061,
+            240186,
+            999999,
+            888888,
+            777777,
+        ],
         'labels': [
             'Electric_guitar,Guitar,Plucked_string_instrument',
+            'Guitar',
             'Music',
             'Musical_instrument,Music,Bowed_string_instrument',
             (
@@ -78,11 +92,34 @@ class FSD50KClusteringTest(absltest.TestCase):
             '',
             ',',
         ],
-        'split': ['test'] * 7,
+        'split': ['test'] * 8,
     }
     pd.DataFrame(eval_data).to_csv(
         os.path.join(labels_dir, 'eval.csv'), index=False
     )
+
+    metadata_dir = os.path.join(self.testdata_dir.full_path, 'metadata')
+    os.makedirs(metadata_dir)
+    with open(
+        os.path.join(metadata_dir, 'eval_clips_info_FSD50K.json'), 'w'
+    ) as f:
+      json.dump(
+          {
+              '37199': {
+                  'license': 'http://creativecommons.org/publicdomain/zero/1.0/'
+              },
+              '253463': {
+                  'license': 'http://creativecommons.org/licenses/by-nc/3.0/'
+              },
+              '175151': {
+                  'license': 'http://creativecommons.org/licenses/by/3.0/'
+              },
+              '121061': {
+                  'license': 'http://creativecommons.org/licenses/by/3.0/'
+              },
+          },
+          f,
+      )
 
     # Mock dev.csv for the 'validation' split.
     dev_data = {
@@ -105,6 +142,11 @@ class FSD50KClusteringTest(absltest.TestCase):
         os.path.join(clips_eval_dir, '37199.wav'),
         16000,
         np.zeros(16000, dtype=np.float32),
+    )
+    wavfile.write(
+        os.path.join(clips_eval_dir, '253463.wav'),
+        16000,
+        np.zeros(24000, dtype=np.float32),
     )
     wavfile.write(
         os.path.join(clips_eval_dir, '175151.wav'),
@@ -150,12 +192,13 @@ class FSD50KClusteringTest(absltest.TestCase):
     task.setup()
     self.assertEqual(task.sub_tasks, ['sound_event'])
 
-  def test_test_clustering_examples(self):
+  def test_full_clustering_examples_retains_non_commercial(self):
     task = fsd50k.FSD50KTestClustering()
     task.setup()
     examples = list(task.examples('sound_event'))
     expected_examples = [
         clustering_evaluator.ClusteringExample('37199', 'Electric_guitar'),
+        clustering_evaluator.ClusteringExample('253463', 'Guitar'),
         clustering_evaluator.ClusteringExample('175151', 'Music'),
         clustering_evaluator.ClusteringExample(
             '121061', 'Bowed_string_instrument'
@@ -163,15 +206,80 @@ class FSD50KClusteringTest(absltest.TestCase):
     ]
     self.assertEqual(examples, expected_examples)
 
-  def test_test_clustering_sounds(self):
+  def test_full_clustering_sounds_retains_non_commercial(self):
     task = fsd50k.FSD50KTestClustering()
     task.setup()
     sounds = list(task.multimodal_inputs())
-    self.assertLen(sounds, 3)
+    self.assertLen(sounds, 4)
     self.assertIsInstance(sounds[0], types.Sound)
-    self.assertEqual(sounds[0].context.id, '37199')
-    self.assertEqual(sounds[1].context.id, '175151')
-    self.assertEqual(sounds[2].context.id, '121061')
+    self.assertEqual(
+        [sound.context.id for sound in sounds],
+        ['37199', '253463', '175151', '121061'],
+    )
+
+  def test_commercial_clustering_uses_commercial_dataset(self):
+    commercial_dir = self.create_tempdir().full_path
+    labels_dir = os.path.join(commercial_dir, 'labels')
+    os.makedirs(labels_dir)
+    with open(
+        os.path.join(self.testdata_dir.full_path, 'labels', 'vocabulary.csv')
+    ) as src, open(os.path.join(labels_dir, 'vocabulary.csv'), 'w') as dst:
+      dst.write(src.read())
+    table = pa.Table.from_pydict(
+        {
+            'fname': [37199, 175151, 121061],
+            'labels': [
+                'Electric_guitar,Guitar,Plucked_string_instrument',
+                'Music',
+                'Musical_instrument,Music,Bowed_string_instrument',
+            ],
+            'waveform': [
+                np.zeros(160, dtype=np.float32),
+                np.zeros(160, dtype=np.float32),
+                np.zeros(160, dtype=np.float32),
+            ],
+            'sample_rate': [16000, 16000, 16000],
+        },
+        schema=pa.schema(
+            [
+                ('fname', pa.int64()),
+                ('labels', pa.string()),
+                ('waveform', pa.list_(pa.float32())),
+                ('sample_rate', pa.int64()),
+            ],
+            metadata={
+                fsd50k_dataset.COMMERCIAL_ONLY_PARQUET_METADATA_KEY: (
+                    fsd50k_dataset.COMMERCIAL_ONLY_PARQUET_METADATA_VALUE
+                )
+            },
+        ),
+    )
+    pq.write_table(table, os.path.join(commercial_dir, 'test.parquet'))
+    with flagsaver.flagsaver((dataset._DATASET_BASEPATH, commercial_dir)):
+      task = fsd50k.FSD50KTestClusteringCommercial()
+      task.setup()
+      self.assertIsInstance(
+          task._fsd_dataset, fsd50k_dataset.FSD50KCommercialDataset
+      )
+      examples = list(task.examples('sound_event'))
+      self.assertEqual(
+          examples,
+          [
+              clustering_evaluator.ClusteringExample(
+                  '37199', 'Electric_guitar'
+              ),
+              clustering_evaluator.ClusteringExample('175151', 'Music'),
+              clustering_evaluator.ClusteringExample(
+                  '121061', 'Bowed_string_instrument'
+              ),
+          ],
+      )
+      sounds = list(task.multimodal_inputs())
+      self.assertEqual(
+          [sound.context.id for sound in sounds],
+          ['37199', '175151', '121061'],
+      )
+      self.assertIsInstance(sounds[0], types.Sound)
 
 
 class GetLeafLabelsTest(parameterized.TestCase):
@@ -283,6 +391,40 @@ class FSD50KTestClusteringMetadataTest(absltest.TestCase):
   def test_inherits_from_base(self):
     self.assertTrue(
         issubclass(fsd50k.FSD50KTestClustering, fsd50k.FSD50KClustering)
+    )
+
+  def test_revisions(self):
+    self.assertIs(
+        fsd50k.FSD50KTestClustering.dataset_cls, fsd50k_dataset.FSD50KDataset
+    )
+    self.assertEqual(fsd50k.FSD50KTestClustering.metadata.revision, '2.0.0')
+    self.assertEqual(
+        fsd50k.FSD50KTestClustering.metadata.dataset.revision,
+        fsd50k_dataset.FULL_VERSION,
+    )
+
+    self.assertIs(
+        fsd50k.FSD50KTestClusteringCommercial.dataset_cls,
+        fsd50k_dataset.FSD50KCommercialDataset,
+    )
+    self.assertEqual(
+        fsd50k.FSD50KTestClusteringCommercial.metadata.name,
+        'FSD50KTestClusteringCommercial',
+    )
+    self.assertEqual(
+        fsd50k.FSD50KTestClusteringCommercial.metadata.revision, '2.0.0'
+    )
+    self.assertEqual(
+        fsd50k.FSD50KTestClusteringCommercial.metadata.dataset.revision,
+        fsd50k_dataset.COMMERCIAL_VERSION,
+    )
+
+    self.assertIs(
+        fsd50k.FSD50KTestClusteringDebug.dataset_cls,
+        fsd50k_dataset.FSD50KDataset,
+    )
+    self.assertEqual(
+        fsd50k.FSD50KTestClusteringDebug.metadata.revision, '2.0.0'
     )
 
 
