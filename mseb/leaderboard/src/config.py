@@ -826,6 +826,7 @@ TASK_SUBSET_ORDER: Dict[str, List[str]] = {
     "classification": [
         "Birdset",
         "FSD50KTest",
+        "FSD50KTestCommercial",
         "SVQSpeakerGender",
         "SpeechMassiveSpeakerGender",
         "SpeechMassiveIntent",
@@ -833,6 +834,7 @@ TASK_SUBSET_ORDER: Dict[str, List[str]] = {
     "clustering": [
         "Birdset",
         "FSD50KTest",
+        "FSD50KTestCommercial",
         "SVQClustering",
     ],
     "reasoning": [
@@ -875,6 +877,8 @@ def get_task_subset(task_key: str, dataset_name: str) -> str:
     if dlow.startswith("birdset"):
       return "Birdset"
     if dlow.startswith("fsd50k"):
+      if "commercial" in dlow:
+        return "FSD50KTestCommercial"
       return "FSD50KTest"
     if dlow.startswith("svq") and "speakergender" in dlow:
       return "SVQSpeakerGender"
@@ -886,6 +890,8 @@ def get_task_subset(task_key: str, dataset_name: str) -> str:
     if dlow.startswith("birdset"):
       return "Birdset"
     if dlow.startswith("fsd50k"):
+      if "commercial" in dlow:
+        return "FSD50KTestCommercial"
       return "FSD50KTest"
     if dlow.startswith("svq"):
       return "SVQClustering"
