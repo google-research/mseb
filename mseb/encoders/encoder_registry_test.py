@@ -41,6 +41,7 @@ class EncoderRegistryTest(parameterized.TestCase):
       "elevenlabs_sdk_scribe_v2_verbatim",
       "elevenlabs_scribe_v2_contextual",
       "elevenlabs_scribe_v2_verbatim_contextual",
+      "granite_speech_5_0_470m_turboctc",
       "raw_spectrogram_25ms_10ms_mean",
   )
   def test_load_encoder(self, name):
