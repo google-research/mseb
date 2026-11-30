@@ -23,6 +23,7 @@ and load the entire evaluation corpus into memory.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import json
 import logging
 import os
@@ -75,6 +76,8 @@ TASK_TYPE_TO_CANONICAL: Dict[str, str] = {
     "speakergenderclassification": "classification",
     "salient_term_segmentation": "segmentation",
     "salienttermsegmentation": "segmentation",
+    "salient_term_reranking": "segmentation",
+    "salienttermreranking": "segmentation",
     "continuous_stability": "stability",
     "continuousstability": "stability",
     "discrete_stability": "stability",
@@ -99,6 +102,7 @@ TASK_TYPE_TO_CANONICAL: Dict[str, str] = {
     "SpeechRetrieval": "retrieval",
     "Segmentation": "segmentation",
     "SalientTermSegmentation": "segmentation",
+    "SalientTermReranking": "segmentation",
     "Stability": "stability",
     "ContinuousStability": "stability",
     "DiscreteStability": "stability",
@@ -137,6 +141,17 @@ def resolve_task_name(raw_type: Any, dataset_name: Any = "") -> str:
       return val
 
   return "classification"
+
+
+def _resolve_task_type_arg(tm_dict: Mapping[str, Any]) -> str:
+  """Returns the specific task type or first subtype from task_metadata."""
+  raw_type = tm_dict.get("type", "")
+  if isinstance(raw_type, str) and raw_type.strip():
+    return raw_type
+  subtypes = tm_dict.get("task_subtypes")
+  if isinstance(subtypes, list) and subtypes:
+    return str(subtypes[0])
+  return ""
 
 
 def _resolve_model_metadata(
@@ -537,12 +552,7 @@ def parse_jsonl_file(
       for st, raw in subtask_dict.items():
         raw_tm = raw.get("task_metadata")
         tm_dict = raw_tm if isinstance(raw_tm, dict) else {}
-        stypes = tm_dict.get("task_subtypes")
-        raw_type = tm_dict.get("type", "")
-        task_type_arg = (
-            stypes[0] if isinstance(stypes, list) and stypes else raw_type
-        )
-        task_name = resolve_task_name(task_type_arg, dname)
+        task_name = resolve_task_name(_resolve_task_type_arg(tm_dict), dname)
         main_metric = str(
             tm_dict.get("main_score")
             or TASK_DEFAULT_METRICS.get(task_name, "Accuracy")
@@ -566,12 +576,7 @@ def parse_jsonl_file(
       raw_tm = primary_raw.get("task_metadata")
       tm_dict = raw_tm if isinstance(raw_tm, dict) else {}
       task_meta = TaskMetadata.from_dict(tm_dict) if tm_dict else None
-      stypes = tm_dict.get("task_subtypes")
-      raw_type = tm_dict.get("type", "")
-      task_type_arg = (
-          stypes[0] if isinstance(stypes, list) and stypes else raw_type
-      )
-      task_name = resolve_task_name(task_type_arg, dname)
+      task_name = resolve_task_name(_resolve_task_type_arg(tm_dict), dname)
       main_metric = str(
           tm_dict.get("main_score")
           or TASK_DEFAULT_METRICS.get(task_name, "Accuracy")
@@ -635,12 +640,7 @@ def parse_jsonl_file(
       raw_tm = raw.get("task_metadata")
       tm_dict = raw_tm if isinstance(raw_tm, dict) else {}
       task_meta = TaskMetadata.from_dict(tm_dict) if tm_dict else None
-      stypes = tm_dict.get("task_subtypes")
-      raw_type = tm_dict.get("type", "")
-      task_type_arg = (
-          stypes[0] if isinstance(stypes, list) and stypes else raw_type
-      )
-      task_name = resolve_task_name(task_type_arg, dname)
+      task_name = resolve_task_name(_resolve_task_type_arg(tm_dict), dname)
       main_metric = str(
           tm_dict.get("main_score")
           or TASK_DEFAULT_METRICS.get(task_name, "Accuracy")
