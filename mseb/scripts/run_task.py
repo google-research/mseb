@@ -18,7 +18,7 @@ Usage:
 run_task \
     --task SVQClusteringEnUs \
     --encoder raw_spectrogram_25ms_10ms_mean \
-    --dataset_path=/path/to/datasets
+    --dataset_basepath=/path/to/datasets
 """
 
 from typing import Type

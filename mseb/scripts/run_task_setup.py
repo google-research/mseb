@@ -21,7 +21,8 @@ Usage:
 run_task_setup --encoder gemini_embedding_whisper_or_gemini_embedding \
     --task SVQEnUsPassageInLangRetrieval \
     --batch_size 2 \
-    --cache_basepath /tmp/mseb_cache/gemini_embedding
+    --dataset_basepath /path/to/svq \
+    --task_cache_basepath /tmp/mseb_task_cache
 """
 
 from typing import Type

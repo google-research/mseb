@@ -14,6 +14,7 @@
 
 import os
 import pathlib
+import sys
 from unittest import mock
 
 from absl.testing import absltest
@@ -49,7 +50,6 @@ def whisper_cache_context(name: str):
 
 
 @pytest.mark.segmentation
-@pytest.mark.optional
 class TextSegmenterEncoderTest(absltest.TestCase):
 
   def setUp(self):
@@ -83,6 +83,12 @@ class TextSegmenterEncoderTest(absltest.TestCase):
     self.assertIn('2025', found_terms)
     self.assertIn('日本', found_terms)
 
+  def test_spacy_retokenizer_raises_helpful_error_when_spacy_missing(self):
+    retokenizer = segmentation_encoder.SpacyRetokenizer(language='en')
+    with mock.patch.dict(sys.modules, {'spacy': None}):
+      with self.assertRaisesRegex(ImportError, r'mseb\[spacy\]'):
+        retokenizer.setup()
+
 
 @pytest.mark.segmentation
 @pytest.mark.optional
@@ -90,6 +96,7 @@ class SpacyTextSegmenterEncoderTest(absltest.TestCase):
 
   def setUp(self):
     super().setUp()
+    pytest.importorskip('spacy')
     self.mock_input_embedding = types.SoundEmbedding(
         embedding=np.array(['national', ' labor', ' relations', ' board']),
         timestamps=np.array([[0.1, 0.5], [0.6, 1.0], [1.1, 1.5], [1.6, 2.0]]),  # pyrefly: ignore[bad-argument-type]
@@ -196,7 +203,6 @@ class SpacyTextSegmenterEncoderTest(absltest.TestCase):
 
 
 @pytest.mark.segmentation
-@pytest.mark.optional
 class NormalizingRetokenizerTest(absltest.TestCase):
 
   def test_retokenizer_normalizes_and_lowercases(self):
@@ -220,6 +226,7 @@ class SaliencyCascadeFactoryTest(parameterized.TestCase):
 
   def setUp(self):
     super().setUp()
+    pytest.importorskip('spacy')
     self.enter_context(whisper_cache_context(self.__class__.__name__))
     testdata_path = os.path.join(
         pathlib.Path(os.path.abspath(__file__)).parent.parent, 'testdata'

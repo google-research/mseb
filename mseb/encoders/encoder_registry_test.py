@@ -32,6 +32,7 @@ class EncoderRegistryTest(parameterized.TestCase):
       "whisper_base_pooled_mean",
       "whisper_base_pooled_max",
       "whisper_forced_alignment",
+      "whisper_base_asr_saliency",
       "laion_clap_encoder",
       "embeddinggemma2",
       "genai_llm",

@@ -23,7 +23,6 @@ from mseb.encoders import whisper_encoder
 import numpy as np
 import pandas as pd
 import pygtrie
-import spacy
 
 
 def load_idf_table_from_csv(path: str) -> dict[str, float]:
@@ -68,6 +67,13 @@ class SpacyRetokenizer(RetokenizerBase):
 
   def setup(self):
     if self.model is None:
+      try:
+        import spacy  # pylint: disable=g-import-not-at-top
+      except ImportError as exc:
+        raise ImportError(
+            'spacy is required for SpacyRetokenizer. Install it with: '
+            'pip install "mseb[spacy]"'
+        ) from exc
       self.model = spacy.blank(self.language)
 
   def _tokenize(self, text: str) -> Iterator[tuple[str, int, int]]:

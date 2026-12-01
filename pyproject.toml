@@ -22,7 +22,6 @@ dependencies = [
     "apache-beam",
     "bagz",
     "datasets>=4.0.0",
-    "editdistance",
     "etils",
     "fvcore",
     "google-genai",

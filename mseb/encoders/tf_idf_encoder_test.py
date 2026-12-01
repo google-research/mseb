@@ -36,6 +36,7 @@ IDF_TABLE = {
 class TfIdfEncoderTest(absltest.TestCase):
 
   def test_encode_from_sound_embedding(self):
+    pytest.importorskip('spacy')
     sound_embedding = types.SoundEmbedding(
         embedding=np.array(
             ['How many members does the National Labour Relations Board have?'],
@@ -70,6 +71,7 @@ class TfIdfEncoderTest(absltest.TestCase):
     )
 
   def test_encode_from_empty_sound_embedding(self):
+    pytest.importorskip('spacy')
     sound_embedding = types.SoundEmbedding(
         embedding=np.array(
             list[str](),
