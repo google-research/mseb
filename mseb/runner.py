@@ -28,6 +28,7 @@ from absl import flags
 from absl import logging
 import apache_beam as beam
 from apache_beam.utils import shared
+from apache_beam.utils import windowed_value
 from mseb import beam as mseb_beam
 from mseb import encoder as encoder_lib
 from mseb import record
@@ -200,7 +201,7 @@ class EncodeDoFn(beam.DoFn):
         yield embed
       self._batch = []
 
-  def finish_bundle(self) -> Iterator[beam.utils.windowed_value.WindowedValue]:
+  def finish_bundle(self) -> Iterator[windowed_value.WindowedValue]:
     """Writes the remaining batch."""
     if self._batch:
       start_time = time.time()
