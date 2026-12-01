@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from typing import Iterable
+from unittest import mock
 
 from absl.testing import absltest
 from mseb import types
@@ -116,6 +117,45 @@ class RetrievalTest(absltest.TestCase):
     task = MockTranscriptionTask()
     task.setup()
     self.assertIsNotNone(task._evaluator)
+
+  def _text_predictions(self) -> dict[str, types.TextPrediction]:
+    return {
+        utt_id: types.TextPrediction(
+            prediction='This is a test.',
+            context=types.PredictionContextParams(id=utt_id),
+        )
+        for utt_id in ('utt_11697423627206642872', 'utt_15041124811443622614')
+    }
+
+  def test_compute_scores_skips_sub_tasks_without_examples(self):
+    task = MockTranscriptionTaskWithEmptySubTask()
+    task.setup()
+    scores = task.compute_scores(embeddings=self._text_predictions())
+    self.assertEqual(list(scores), ['test'])
+
+  def test_compute_scores_raises_on_nan_with_examples(self):
+    task = MockTranscriptionTask()
+    task.setup()
+    nan_score = types.Score(
+        metric='WER', description='WER', value=float('nan'), min=0, max=1
+    )
+    with mock.patch.object(
+        task._evaluator, 'compute_metrics', return_value=[nan_score]
+    ):
+      with self.assertRaisesRegex(ValueError, r"NaN scores for \['WER'\]"):
+        task.compute_scores(embeddings=self._text_predictions())
+
+
+class MockTranscriptionTaskWithEmptySubTask(MockTranscriptionTask):
+
+  def examples(
+      self, sub_task: str
+  ) -> Iterable[transcription_evaluator.TranscriptTruth]:
+    return [] if sub_task == 'empty' else super().examples(sub_task)
+
+  @property
+  def sub_tasks(self) -> list[str]:
+    return ['test', 'empty']
 
 
 if __name__ == '__main__':

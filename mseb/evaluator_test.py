@@ -141,6 +141,16 @@ class EvaluatorTest(absltest.TestCase):
     npt.assert_almost_equal(mean, 10 / 3)
     npt.assert_almost_equal(std**2, 11 / 9)
 
+  def test_compute_weighted_average_and_std_empty_raises(self):
+    with self.assertRaisesRegex(ValueError, "no values"):
+      evaluator.compute_weighted_average_and_std([])
+
+  def test_compute_weighted_average_and_std_zero_total_weight_raises(self):
+    with self.assertRaisesRegex(ValueError, "total weight is zero"):
+      evaluator.compute_weighted_average_and_std([
+          types.WeightedValue(value=1.0, weight=0.0),
+      ])
+
   def test_top_1(self):
     scores = np.array([2, 8, 5, 0])
     top_score, top_id = evaluator.top_1(scores)

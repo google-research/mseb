@@ -16,6 +16,7 @@
 
 import abc
 import logging
+import math
 from typing import Iterable
 
 from absl import flags
@@ -65,10 +66,22 @@ class TranscriptionTask(task.MSEBTask):
     scores = {}
     for sub_task in self.sub_tasks:
       truths = tuple(self.examples(sub_task))
-      scores[sub_task] = self._evaluator.compute_metrics(
+      if not truths:
+        # E.g. evaluating a subset of a task can leave some sub-tasks (such as
+        # noise conditions) without utterances; they have no defined scores.
+        logging.warning('Skipping sub-task %s: no examples.', sub_task)
+        continue
+      sub_task_scores = self._evaluator.compute_metrics(
           transcript_by_sound_id=transcript_by_sound_id,
           transcript_truths=truths,
       )
+      nan_metrics = [s.metric for s in sub_task_scores if math.isnan(s.value)]
+      if nan_metrics:
+        raise ValueError(
+            f'Sub-task {sub_task} has {len(truths)} examples but NaN scores'
+            f' for {nan_metrics}.'
+        )
+      scores[sub_task] = sub_task_scores
     return scores
 
   @abc.abstractmethod

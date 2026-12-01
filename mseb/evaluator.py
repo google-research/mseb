@@ -125,11 +125,27 @@ class SoundEmbeddingEvaluator(abc.ABC):
 def compute_weighted_average_and_std(
     values: list[types.WeightedValue],
 ) -> tuple[float, float]:
-  """Computes weighted mean and standard deviation for a list of values."""
+  """Computes weighted mean and standard deviation for a list of values.
 
+  Args:
+    values: The weighted values to aggregate.
+
+  Returns:
+    The weighted mean and standard deviation.
+
+  Raises:
+    ValueError: If `values` is empty or the total weight is zero, since the
+      mean is undefined.
+  """
+  if not values:
+    raise ValueError('Cannot compute a weighted average of no values.')
   weights = np.array([x.weight for x in values])
   values = np.array([x.value for x in values])  # pyrefly: ignore[bad-assignment]
   weight = np.sum(weights)
+  if weight == 0:
+    raise ValueError(
+        'Cannot compute a weighted average when the total weight is zero.'
+    )
   mean = np.sum(values) / weight  # pyrefly: ignore[no-matching-overload]
   std = (
       np.average(
