@@ -310,24 +310,27 @@ class FSD50KClustering(clustering.ClusteringTask):
   def sub_tasks(self) -> list[str]:
     return ["sound_event"]
 
-  def _get_label(self, record: Mapping[str, Any]) -> str:
-    """Gets the first unpropagated leaf label from comma-separated labels."""
-    leaf_labels = get_leaf_labels(record["labels"].split(","))
-    return leaf_labels[0] if leaf_labels else "no_label"
-
-  def multimodal_inputs(self) -> Iterable[types.Sound]:
+  def _single_leaf_records(self) -> Iterable[tuple[dict[str, Any], str]]:
+    """Yields `(record, leaf_label)` pairs for clips with one leaf label."""
     task_data = self._fsd_dataset.get_task_data()
     for record in task_data.to_dict("records"):
+      raw_labels = record["labels"]
+      if not isinstance(raw_labels, str):
+        continue
+      leaf_labels = get_leaf_labels(raw_labels.split(","))
+      if len(leaf_labels) == 1:
+        yield record, leaf_labels[0]
+
+  def multimodal_inputs(self) -> Iterable[types.Sound]:
+    for record, _ in self._single_leaf_records():
       yield self._fsd_dataset.get_sound(record)
 
   def examples(
       self, sub_task: str
   ) -> Iterable[clustering_evaluator.ClusteringExample]:
-    task_data = self._fsd_dataset.get_task_data()
-    for record in task_data.to_dict("records"):
-      example_id = str(record["fname"])
-      label = self._get_label(record)
-      yield clustering_evaluator.ClusteringExample(example_id, label)
+    del sub_task
+    for record, label in self._single_leaf_records():
+      yield clustering_evaluator.ClusteringExample(str(record["fname"]), label)
 
 
 class FSD50KTestClustering(FSD50KClustering):
@@ -335,7 +338,8 @@ class FSD50KTestClustering(FSD50KClustering):
   metadata = types.TaskMetadata(
       name="FSD50KTestClustering",
       description=(
-          "Sound event clustering on the test split of the FSD50K dataset."
+          "Sound event clustering on the single-label subset of the FSD50K"
+          " test split."
       ),
       reference="""@article{fonseca2022fsd50k,
  author  = {Eduardo Fonseca and Xavier Favory and Jordi Pons and Frederic Font and Xavier Serra},
@@ -351,7 +355,7 @@ class FSD50KTestClustering(FSD50KClustering):
       type="Clustering",
       category="audio",
       main_score="VMeasure",
-      revision="1.0.0",
+      revision="2.0.0",
       dataset=types.Dataset(
           name="FSD50K",
           path="https://huggingface.co/datasets/Fhrozen/FSD50k",
@@ -371,7 +375,8 @@ class FSD50KTestClusteringDebug(FSD50KClustering):
   metadata = types.TaskMetadata(
       name="FSD50KTestClusteringDebug",
       description=(
-          "Sound event clustering on the test split of the FSD50K dataset."
+          "Sound event clustering on the single-label subset of the FSD50K"
+          " test split."
       ),
       reference="""@article{fonseca2022fsd50k,
  author  = {Eduardo Fonseca and Xavier Favory and Jordi Pons and Frederic Font and Xavier Serra},
@@ -387,7 +392,7 @@ class FSD50KTestClusteringDebug(FSD50KClustering):
       type="Clustering",
       category="audio",
       main_score="VMeasure",
-      revision="1.0.0",
+      revision="2.0.0",
       dataset=types.Dataset(
           name="FSD50K",
           path="https://huggingface.co/datasets/Fhrozen/FSD50k",

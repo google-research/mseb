@@ -61,16 +61,24 @@ class FSD50KClusteringTest(absltest.TestCase):
         os.path.join(labels_dir, 'vocabulary.csv'), header=False, index=False
     )
 
-    # Mock eval.csv for the 'test' split, including a clip where propagated
-    # ancestors precede the leaf label.
+    # Mock eval.csv for the 'test' split, including single-leaf clips (with and
+    # without propagated ancestors), multi-leaf clips, an empty-field NaN clip,
+    # and a string clip that resolves to zero leaf labels.
     eval_data = {
-        'fname': [37199, 175151, 121061],
+        'fname': [37199, 175151, 121061, 240186, 999999, 888888, 777777],
         'labels': [
             'Electric_guitar,Guitar,Plucked_string_instrument',
             'Music',
             'Musical_instrument,Music,Bowed_string_instrument',
+            (
+                'Bark,Bird_vocalization_and_bird_call_and_bird_song,'
+                'Dog,Domestic_animals_and_pets,Animal,Bird,Wild_animals'
+            ),
+            'Bark,Growling,Dog,Domestic_animals_and_pets,Animal',
+            '',
+            ',',
         ],
-        'split': ['test', 'test', 'test'],
+        'split': ['test'] * 7,
     }
     pd.DataFrame(eval_data).to_csv(
         os.path.join(labels_dir, 'eval.csv'), index=False
@@ -103,11 +111,12 @@ class FSD50KClusteringTest(absltest.TestCase):
         16000,
         np.zeros(32000, dtype=np.float32),
     )
-    wavfile.write(
-        os.path.join(clips_eval_dir, '121061.wav'),
-        16000,
-        np.zeros(16000, dtype=np.float32),
-    )
+    for fname in (121061, 240186, 999999, 888888, 777777):
+      wavfile.write(
+          os.path.join(clips_eval_dir, f'{fname}.wav'),
+          16000,
+          np.zeros(16000, dtype=np.float32),
+      )
 
     clips_dev_dir = os.path.join(self.testdata_dir.full_path, 'clips', 'dev')
     os.makedirs(clips_dev_dir)
@@ -247,22 +256,6 @@ class BaseClassTest(absltest.TestCase):
     task = fsd50k.FSD50KClustering()
     with self.assertRaises(ValueError):
       _ = task._fsd_dataset
-
-  def test_get_label_single(self):
-    task = fsd50k.FSD50KClustering()
-    self.assertEqual(task._get_label({'labels': 'Music'}), 'Music')
-
-  def test_get_label_multi(self):
-    task = fsd50k.FSD50KClustering()
-    self.assertEqual(task._get_label({'labels': 'Bark,Siren,Speech'}), 'Bark')
-
-  def test_get_label_strips_leading_ancestors(self):
-    task = fsd50k.FSD50KClustering()
-    self.assertEqual(task._get_label({'labels': 'Dog,Animal,Bark'}), 'Bark')
-
-  def test_get_label_empty(self):
-    task = fsd50k.FSD50KClustering()
-    self.assertEqual(task._get_label({'labels': ''}), 'no_label')
 
 
 class FSD50KTestClusteringMetadataTest(absltest.TestCase):
