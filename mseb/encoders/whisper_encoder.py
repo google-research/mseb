@@ -15,7 +15,8 @@
 """Whisper Encoders."""
 
 import abc
-from typing import Callable, Optional, Sequence
+import types as py_types
+from typing import Callable, Mapping, Optional, Sequence
 
 from absl import logging
 from fvcore import nn
@@ -24,6 +25,19 @@ from mseb import types
 import numpy as np
 import torch
 import whisper
+
+# Maps ISO 639-3 and legacy BCP-47 primary subtags used by MSEB datasets to
+# Whisper's `LANGUAGES` keys.
+_LANGUAGE_CODE_ALIASES: Mapping[str, str] = py_types.MappingProxyType({
+    'cmn': 'zh',
+    'zho': 'zh',
+    'fil': 'tl',
+    'jv': 'jw',
+    'nb': 'no',
+    'iw': 'he',
+    'in': 'id',
+    'ji': 'yi',
+})
 
 
 class Whisper(encoder.MultiModalEncoder):
@@ -36,7 +50,7 @@ class Whisper(encoder.MultiModalEncoder):
   ):
     super().__init__()
     self.model_path = model_path
-    self.model = None
+    self.model: whisper.Whisper | None = None
     self.device = device
 
   def _setup(self):
@@ -119,10 +133,75 @@ class SpeechToTextEncoder(Whisper):
       device: str | None = None,
       temperature: float = 0.0,
       word_timestamps: bool = False,
+      use_language_hint: bool = True,
   ):
+    """Initializes the Whisper speech-to-text encoder.
+
+    Args:
+      model_path: The path or model size name for Whisper.
+      device: The device to use for the Whisper model.
+      temperature: Whisper decoding temperature. 0.0 is for greedy decoding.
+      word_timestamps: Whether to return word-level timestamps and embeddings.
+      use_language_hint: Whether to pass the context language as a hint to
+        Whisper when supported by the loaded model. When False, or when the
+        context language is unsupported by the model, passes `language=None` so
+        Whisper uses its default language handling (automatic language detection
+        for multilingual models, or English for English-only models).
+    """
     super().__init__(model_path, device=device)
     self.temperature = temperature
     self.word_timestamps = word_timestamps
+    self.use_language_hint = use_language_hint
+    self._warned_unsupported_languages: set[str] = set()
+    self._supported_languages_model: whisper.Whisper | None = None
+    self._supported_languages: frozenset[str] | None = None
+
+  def _get_supported_languages(self) -> frozenset[str]:
+    """Returns Whisper language codes supported by the loaded model."""
+    assert self.model is not None
+    if (
+        self._supported_languages is None
+        or self._supported_languages_model is not self.model
+    ):
+      if not self.model.is_multilingual:
+        self._supported_languages = frozenset(('en',))
+      else:
+        self._supported_languages = frozenset(
+            tuple(whisper.tokenizer.LANGUAGES)[: self.model.num_languages]
+        )
+      self._supported_languages_model = self.model
+    return self._supported_languages
+
+  def _resolve_language(self, language: str | None) -> str | None:
+    """Resolves a context language string to a Whisper-supported code or None.
+
+    Args:
+      language: Context language tag (e.g. `'en_us'`, `'cmn_hans_cn'`,
+        `'en-US'`, or `None`).
+
+    Returns:
+      A Whisper language code supported by `self.model`, or `None` when
+      `use_language_hint` is `False`, `language` is `None`/blank/`'unknown'`/
+      `'und'`, or the resolved code is unsupported by the loaded model.
+    """
+    if not self.use_language_hint or not language:
+      return None
+    code = language.replace('-', '_').split('_')[0].strip().lower()
+    if not code or code in ('unknown', 'und'):
+      return None
+    aliased = _LANGUAGE_CODE_ALIASES.get(code, code)
+    resolved = whisper.tokenizer.TO_LANGUAGE_CODE.get(aliased, aliased)
+    if resolved in self._get_supported_languages():
+      return resolved
+    if resolved not in self._warned_unsupported_languages:
+      self._warned_unsupported_languages.add(resolved)
+      logging.warning(
+          'Language %r (from %r) is not supported by this Whisper model;'
+          ' falling back to Whisper default language handling.',
+          resolved,
+          language,
+      )
+    return None
 
   def _encode_sound(
       self,
@@ -167,7 +246,7 @@ class SpeechToTextEncoder(Whisper):
     assert self.model is not None
     recognition_result = self.model.transcribe(
         waveform.astype(np.float32),
-        language=params.language.split('_')[0] if params.language else None,
+        language=self._resolve_language(params.language),
         temperature=self.temperature,
         word_timestamps=self.word_timestamps,
     )

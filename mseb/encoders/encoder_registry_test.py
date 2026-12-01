@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from absl.testing import absltest
+from absl.testing import flagsaver
 from absl.testing import parameterized
 from mseb.encoders import encoder_registry
 
@@ -24,6 +25,7 @@ from mseb.encoders import registration  # pylint: disable=unused-import
 class EncoderRegistryTest(parameterized.TestCase):
 
   @parameterized.parameters(
+      "whisper_speech_to_text",
       "whisper_base_speech_to_text",
       "whisper_pooled",
       "whisper_base_pooled_last",
@@ -58,6 +60,18 @@ class EncoderRegistryTest(parameterized.TestCase):
   def test_get_encoder_metadata_not_found(self):
     with self.assertRaises(ValueError):
       encoder_registry.get_encoder_metadata("non_existent_encoder")
+
+  @parameterized.parameters(
+      "whisper_speech_to_text",
+      "whisper_base_speech_to_text",
+  )
+  def test_whisper_use_language_hint_flag(self, name):
+    meta = encoder_registry.get_encoder_metadata(name)
+    self.assertTrue(meta.load().use_language_hint)
+    with flagsaver.flagsaver(whisper_use_language_hint=True):
+      self.assertTrue(meta.load().use_language_hint)
+    with flagsaver.flagsaver(whisper_use_language_hint=False):
+      self.assertFalse(meta.load().use_language_hint)
 
 
 if __name__ == "__main__":

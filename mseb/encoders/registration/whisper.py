@@ -24,6 +24,14 @@ _WHISPER_MODEL_PATH = flags.DEFINE_string(
     "Path to Whisper model.",
 )
 
+_WHISPER_USE_LANGUAGE_HINT = flags.DEFINE_bool(
+    "whisper_use_language_hint",
+    True,
+    "Whether to pass context language hints to `whisper_speech_to_text` and"
+    " `whisper_base_speech_to_text`. When False, Whisper auto-detects the"
+    " language.",
+)
+
 _LANGUAGE = flags.DEFINE_string(
     "language",
     "en",
@@ -35,7 +43,10 @@ encoder_registry.register_encoder(
     encoder_registry.EncoderMetadata(
         name="whisper_speech_to_text",
         encoder=whisper_encoder.SpeechToTextEncoder,
-        params=lambda: dict(model_path=_WHISPER_MODEL_PATH.value),
+        params=lambda: dict(
+            model_path=_WHISPER_MODEL_PATH.value,
+            use_language_hint=_WHISPER_USE_LANGUAGE_HINT.value,
+        ),
         url="https://github.com/openai/whisper",
         base_model="whisper",
     )
@@ -45,7 +56,10 @@ encoder_registry.register_encoder(
     encoder_registry.EncoderMetadata(
         name="whisper_base_speech_to_text",
         encoder=whisper_encoder.SpeechToTextEncoder,
-        params=lambda: dict(model_path="base"),
+        params=lambda: dict(
+            model_path="base",
+            use_language_hint=_WHISPER_USE_LANGUAGE_HINT.value,
+        ),
         url="https://github.com/openai/whisper",
         base_model="whisper",
     )
