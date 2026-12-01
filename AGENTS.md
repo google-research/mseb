@@ -27,8 +27,9 @@ In a GitHub checkout, the Python package lives under `mseb/`:
 - `mseb/scripts/`: `run_task` console script plus helper modules invoked via
   `python -m mseb.scripts.<name>` (`run_task_setup`, `partition_results`,
   `flatten_results`).
-- `mseb/leaderboard/`: Gradio leaderboard app (`app.py`), JSONL parser
-  (`src/data/parser.py`), and score aggregator (`src/data/aggregator.py`).
+- `mseb/leaderboard/`: Gradio leaderboard app (`app.py`), submission validator
+  CLI (`validate_results.py`), JSONL parser (`src/data/parser.py`), and score
+  aggregator (`src/data/aggregator.py`).
 - `mseb/results/<model>/`: published leaderboard submissions (`model.json` and
   `<TaskName>.jsonl`).
 - `mseb/testdata/`: small audio, JSONL, and checkpoint fixtures

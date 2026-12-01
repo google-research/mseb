@@ -97,7 +97,11 @@ Models with multiple ASR backends or prompting strategies appear as distinct row
 
 ## ✉️ Submission Instructions
 
-To submit your model to the MSEB Leaderboard please contact mseb-dev@google.com.
+To submit your model to the MSEB Leaderboard:
+
+1. Clone [`google-research/mseb`](https://github.com/google-research/mseb), install in editable mode (`pip install -e ".[dev]"`), and run `run_task` (directly or with a coding agent via `AGENTS.md` and `.agents/skills/`).
+2. Add `mseb/results/<model-slug>/model.json` and your validated `<TaskName>.jsonl` files, verify them locally with `python mseb/leaderboard/validate_results.py --model=<model-slug>`, and open a Pull Request to [`google-research/mseb`](https://github.com/google-research/mseb) (see `CONTRIBUTING.md`).
+3. Questions? Contact mseb-dev@google.com.
 """
 
 

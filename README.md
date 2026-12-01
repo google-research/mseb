@@ -10,3 +10,27 @@ sound embedding methods across diverse sound categories and tasks that leverage
 improved sound representations.
 
 The published leaderboard can be found at: https://huggingface.co/spaces/google/mseb-leaderboard
+
+## Evaluate with a Coding Agent
+
+This repository includes agent instructions (`AGENTS.md` / `GEMINI.md`) and
+workflow skills (`.agents/skills/`) for coding agents such as
+[Google Antigravity](https://antigravity.google) and
+[Gemini CLI](https://github.com/google-gemini/gemini-cli):
+
+```bash
+git clone https://github.com/google-research/mseb.git
+cd mseb
+pip install -e ".[dev]"
+```
+
+Open the repository in your coding agent and try prompts such as:
+
+- *"Add a new MSEB encoder for `<huggingface-org/model>` and verify it on
+  `testdata`."*
+- *"Download the English SVQ split, run Whisper on
+  `SVQEnUsSpeechTranscriptionDebug` and `SVQClusteringEnUsDebug`, and validate
+  the output JSONLs."*
+- *"Package my validated evaluation JSONLs under `mseb/results/<my-model>/`,
+  verify them with `mseb/leaderboard/validate_results.py`, and prepare a
+  submission PR."*

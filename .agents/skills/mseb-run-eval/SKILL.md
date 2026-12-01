@@ -45,31 +45,35 @@ and Whisper/encoder stack work on checked-in `testdata` (`tiny.en.pt` +
 `utt_index.jsonl` + `utts_test.array_record`):
 
 ```bash
-TESTDATA=$(python -c \
-  "from etils import epath; print(epath.resource_path('mseb') / 'testdata')")
-rm -rf /tmp/mseb_svq_smoke /tmp/mseb_smoke_cache
-mkdir -p /tmp/mseb_svq_smoke
-python -c "
+SMOKE_DIR=$(mktemp -d)
+export SMOKE_DIR
+TESTDATA=$(python -c "
 import collections, json, os, shutil
-td, out = '${TESTDATA}', '/tmp/mseb_svq_smoke'
+from etils import epath
+
+td = os.fspath(epath.resource_path('mseb') / 'testdata')
+out = os.path.join(os.environ['SMOKE_DIR'], 'svq_smoke')
+os.makedirs(out, exist_ok=True)
 for f in ('utt_index.jsonl', 'utts_test.array_record'):
   shutil.copyfile(os.path.join(td, f), os.path.join(out, f))
 by_key = collections.defaultdict(list)
-for line in open(os.path.join(out, 'utt_index.jsonl')):
-  if line.strip():
-    r = json.loads(line)
-    by_key[(r['locale'], r['environment'])].append(r)
+with open(os.path.join(out, 'utt_index.jsonl')) as fh:
+  for line in fh:
+    if line.strip():
+      r = json.loads(line)
+      by_key[(r['locale'], r['environment'])].append(r)
 for (loc, env), recs in by_key.items():
   with open(os.path.join(out, f'utts_{loc}_{env}.jsonl'), 'w') as w:
     w.writelines(json.dumps(r) + '\n' for r in recs)
-"
+print(td)
+")
 run_task \
   --encoder=whisper_base_pooled_mean \
   --whisper_model_path="${TESTDATA}/tiny.en.pt" \
   --task=SVQClusteringEnUs \
-  --dataset_basepath=/tmp/mseb_svq_smoke \
-  --runner_cache_basepath=/tmp/mseb_smoke_cache/whisper_clustering \
-  --results_jsonl=/tmp/mseb_smoke_clustering.jsonl
+  --dataset_basepath="${SMOKE_DIR}/svq_smoke" \
+  --runner_cache_basepath="${SMOKE_DIR}/cache/whisper_clustering" \
+  --results_jsonl="${SMOKE_DIR}/smoke_clustering.jsonl"
 ```
 
 ## 3. Stage 2: Download Public Dataset & Run `Debug` Split (SVQ + Whisper)
@@ -79,7 +83,9 @@ Questions (`https://huggingface.co/datasets/google/svq`), you can download the
 English (`en_us`) and Finnish (`fi_fi`) `Debug`-track subsets plus shared
 retrieval/span index tables (~2 GB) to verify `Debug` tasks and `Size.DEBUG`
 tracks quickly, or omit `allow_patterns` for all 17 languages (`COMPACT` /
-`FULL` tracks):
+`FULL` tracks). Optionally pass `revision='<commit-sha>'` (or print the
+resolved Hub commit SHA via `HfApi().dataset_info('google/svq').sha`) for
+reproducible benchmark runs:
 
 ```bash
 python -c "

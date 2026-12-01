@@ -65,43 +65,23 @@ truth that replicates to GitHub Pages and the Hugging Face Space
 
 ## 3. Validate with the Leaderboard Parser & Aggregator
 
-Reject accidentally staged `*Debug`/`*Compact` files and run the leaderboard's
-discovery, parser, and table builder across every `<model-slug>` row:
+Reject accidentally staged `*Debug`/`*Compact` files, verify `model.json` and
+JSONL syntax, and run the leaderboard's discovery, parser, and table builder
+across every `<model-slug>` row:
 
 ```bash
-PYTHONPATH=mseb/leaderboard python -c "
-import glob, os, sys
-from src.data.aggregator import build_leaderboard_tables
-
-slug = 'my-model-v1'  # Replace with your <model-slug> directory name
-non_full = [
-    p for p in glob.glob(f'mseb/results/{slug}/**/*.jsonl', recursive=True)
-    if os.path.basename(p).endswith(('Debug.jsonl', 'Compact.jsonl'))
-]
-if non_full:
-  print('ERROR: Debug/Compact JSONLs in results:', non_full, file=sys.stderr)
-  sys.exit(1)
-
-data = build_leaderboard_tables(results_dir='mseb/results')
-matches = data.overall_df[data.overall_df['top_model'] == slug]
-if matches.empty:
-  print(f'ERROR: {slug!r} was not discovered in mseb/results', file=sys.stderr)
-  sys.exit(1)
-print('=== Overall Leaderboard Row(s) ===')
-print(matches.to_string(index=False))
-for task_key, df in data.task_dfs.items():
-  if not df.empty and 'top_model' in df.columns:
-    t_match = df[df['top_model'] == slug]
-    for _, row in t_match.iterrows():
-      eid, avg = row['entry_id'], row['Task Average']
-      print(f'Task [{task_key}] ({eid}): Task Average = {avg}')
-"
+python mseb/leaderboard/validate_results.py --model=my-model-v1
 ```
 
-Also run the aggregator unit tests (no extra dependencies beyond `.[dev]`):
+(By default the validator fails on any non-zero `NoResultRate`,
+`MissingResultRate`, or `InvalidResultRate` metric; pass
+`--nostrict_error_rates` when auditing legacy result directories.)
+
+Also run the validator and aggregator unit tests (no extra dependencies beyond
+`.[dev]`):
 
 ```bash
-PYTHONPATH=mseb/leaderboard pytest -vv \
+PYTHONPATH=mseb/leaderboard pytest -vv mseb/leaderboard/validate_results_test.py \
   mseb/leaderboard/src/data/aggregator_test.py
 ```
 
@@ -112,7 +92,7 @@ before opening a PR:
 
 ```bash
 pip install -r mseb/leaderboard/requirements.txt
-MSEB_RESULTS_DIR="$PWD/mseb/results" python mseb/leaderboard/app.py
+SERVER_NAME=127.0.0.1 MSEB_RESULTS_DIR="$PWD/mseb/results" python mseb/leaderboard/app.py
 ```
 
 Open `http://localhost:7860` and check the **Overall** tab and each evaluated

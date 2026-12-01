@@ -23,6 +23,37 @@ use GitHub pull requests for this purpose. Consult
 [GitHub Help](https://help.github.com/articles/about-pull-requests/) for more
 information on using pull requests.
 
+Changes made with coding assistance tools, including AI, may be accepted as long
+as they comply with the applicable Google CLA terms and the AI-integrated tool
+is not listed as an author or co-author. It is important that the human author
+carefully reviews the AI-assisted solution to make sure it is correct and
+reasonably concise for the problem.
+
+## Submitting Leaderboard Results
+
+To add or update a model on the
+[MSEB Leaderboard](https://huggingface.co/spaces/google/mseb-leaderboard):
+
+1. Run the full evaluation task(s) from an editable checkout
+   (`pip install -e .`) using `run_task`, and confirm every `.jsonl` output
+   parses cleanly with any emitted error-rate metrics (`NoResultRate`,
+   `MissingResultRate`, `InvalidResultRate`) equal to `0.0`.
+2. Place `model.json` (`{"name": "<Display Name>", "url": "<Model Card URL>"}`)
+   at `mseb/results/<model-slug>/model.json`, and place per-task
+   `<TaskName>.jsonl` files under `mseb/results/<model-slug>/` (or
+   `mseb/results/<model-slug>/asr=<asr-model>/` for ASR-cascade runs).
+3. Verify your entry loads cleanly with the leaderboard validator:
+
+   ```bash
+   python mseb/leaderboard/validate_results.py --model=<model-slug>
+   ```
+
+4. Open a pull request against `https://github.com/google-research/mseb` with
+   the `mseb` commit, dataset revision, hardware used, and `run_task` commands
+   in the PR description. Accepted PRs replicate to the public Hugging Face
+   leaderboard. See `.agents/skills/mseb-submit-results/SKILL.md` for an
+   agent-guided walkthrough.
+
 ## Community Guidelines
 
 This project follows
