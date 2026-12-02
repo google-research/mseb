@@ -148,6 +148,25 @@ class PromptTest(absltest.TestCase):
         speaker_prompt.INVALID_ANSWER_STR,
     )
 
+  def test_classification_prompt_template_formatting(self):
+    prompt = prompt_lib.ClassificationPrompt(
+        class_labels=["alarm_set", "weather_query"]
+    )
+    template = prompt.GetPromptTemplate()
+    self.assertNotIn("{class_labels}", template)
+    self.assertIn('["alarm_set", "weather_query"]', template)
+    rendered = template.format(text='Set an alarm {1} for "7am"')
+    self.assertIn('{"answer": "<intent class>"}', rendered)
+    self.assertIn(
+        'starting directly with {"answer": " and ending with }.',
+        rendered,
+    )
+    self.assertNotIn("{{", rendered)
+    self.assertNotIn("}}", rendered)
+    self.assertEndsWith(rendered, 'Query: Set an alarm {1} for "7am"\n')
+    rendered_audio = template.format(text="(in following audio file)")
+    self.assertEndsWith(rendered_audio, "Query: (in following audio file)\n")
+
   def test_reasoning_prompt(self):
     prompt = prompt_lib.ReasoningPrompt()
     self.assertEqual(

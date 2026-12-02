@@ -164,21 +164,22 @@ class ClassificationPrompt(Prompt):
   PROMPT_TEMPLATE = """
 **Task: Intent Classification**
 
-**Goal:** Classify the provided text into one of the following intent classes:
+**Goal:** Classify the provided query into one of the following intent classes:
   {class_labels}
 
 **Input:** You will receive a query.
- * "query": The query being issued (string).
+ * Query: The query being issued (string or attached audio).
 
-**Output:** You will produce a single JSON object as a plain text string (no markup). The structure depends on answerability:
+**Output:** You will always produce a single valid JSON object with the following double-quoted string key and value, as a plain text string (no markup):
+{{{{"answer": "<intent class>"}}}}
  * "answer": (string) The intent class of the query.
 
 **Important Considerations:**
-* **Exact Matches:** The output should match exactly one of the intent class names. Do not rephrase or summarize.
-* **No Other Output:** The output should only contain the intent class name.
-* **Plain Text JSON Output:** The output must be a valid JSON string, but it must be a plain text string – no markup of any kind.
+* **Exact Matches:** The value of "answer" must match exactly one of the intent class names above. Do not rephrase or summarize.
+* **No Other Output:** Output only the raw JSON object, starting directly with {{{{"answer": " and ending with }}}}. Do not include any preamble, transcript, or explanation outside the JSON object.
+* **Plain Text JSON Output:** The output must be valid JSON with double quotes around every key and string value, as plain text with no markdown or code fences.
 
-{{{{"query": {{text}}}}}}
+Query: {{text}}
 """
   INVALID_ANSWER_STR = classification_evaluator.INVALID_ANSWER_STR
   NO_RESPONSE_STR = classification_evaluator.NO_RESPONSE_STR
