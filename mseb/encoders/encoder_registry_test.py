@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from unittest import mock
+
+from absl import flags
 from absl.testing import absltest
 from absl.testing import flagsaver
 from absl.testing import parameterized
@@ -66,6 +69,12 @@ class EncoderRegistryTest(parameterized.TestCase):
   def test_get_encoder_metadata_not_found(self):
     with self.assertRaises(ValueError):
       encoder_registry.get_encoder_metadata("non_existent_encoder")
+
+  @flagsaver.flagsaver(whisper_model_path="/flag/whisper.pt")
+  def test_load_whisper_with_unparsed_flags(self):
+    meta = encoder_registry.get_encoder_metadata("whisper_speech_to_text")
+    with mock.patch.dict(flags.FLAGS.__dict__, {"__flags_parsed": False}):
+      self.assertEqual(meta.load().model_path, "/flag/whisper.pt")
 
   @parameterized.parameters(
       "whisper_speech_to_text",

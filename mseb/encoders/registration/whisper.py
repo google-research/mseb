@@ -15,6 +15,7 @@
 """Registration for Whisper Encoders."""
 
 from absl import flags
+from mseb import flag_values
 from mseb.encoders import encoder_registry
 from mseb.encoders import whisper_encoder
 
@@ -44,8 +45,10 @@ encoder_registry.register_encoder(
         name="whisper_speech_to_text",
         encoder=whisper_encoder.SpeechToTextEncoder,
         params=lambda: dict(
-            model_path=_WHISPER_MODEL_PATH.value,
-            use_language_hint=_WHISPER_USE_LANGUAGE_HINT.value,
+            model_path=flag_values.value_or_default(_WHISPER_MODEL_PATH),
+            use_language_hint=flag_values.value_or_default(
+                _WHISPER_USE_LANGUAGE_HINT
+            ),
         ),
         url="https://github.com/openai/whisper",
         base_model="whisper",
@@ -58,7 +61,9 @@ encoder_registry.register_encoder(
         encoder=whisper_encoder.SpeechToTextEncoder,
         params=lambda: dict(
             model_path="base",
-            use_language_hint=_WHISPER_USE_LANGUAGE_HINT.value,
+            use_language_hint=flag_values.value_or_default(
+                _WHISPER_USE_LANGUAGE_HINT
+            ),
         ),
         url="https://github.com/openai/whisper",
         base_model="whisper",
@@ -70,7 +75,8 @@ encoder_registry.register_encoder(
         name="whisper_pooled",
         encoder=whisper_encoder.PooledAudioEncoder,
         params=lambda: dict(
-            model_path=_WHISPER_MODEL_PATH.value, pooling=None
+            model_path=flag_values.value_or_default(_WHISPER_MODEL_PATH),
+            pooling=None,
         ),
         url="https://github.com/openai/whisper",
         base_model="whisper",
@@ -92,7 +98,8 @@ encoder_registry.register_encoder(
         name="whisper_base_pooled_mean",
         encoder=whisper_encoder.PooledAudioEncoder,
         params=lambda: dict(
-            model_path=_WHISPER_MODEL_PATH.value, pooling="mean"
+            model_path=flag_values.value_or_default(_WHISPER_MODEL_PATH),
+            pooling="mean",
         ),
         url="https://github.com/openai/whisper",
         base_model="whisper",
@@ -114,7 +121,8 @@ encoder_registry.register_encoder(
         name="whisper_forced_alignment",
         encoder=whisper_encoder.ForcedAlignmentEncoder,
         params=lambda: dict(
-            model_path=_WHISPER_MODEL_PATH.value, language=_LANGUAGE.value
+            model_path=flag_values.value_or_default(_WHISPER_MODEL_PATH),
+            language=flag_values.value_or_default(_LANGUAGE),
         ),
         url="https://github.com/openai/whisper",
         base_model="whisper",
@@ -125,7 +133,9 @@ encoder_registry.register_encoder(
     encoder_registry.EncoderMetadata(
         name="whisper_joint",
         encoder=whisper_encoder.WhisperJointEncoder,
-        params=lambda: dict(model_path=_WHISPER_MODEL_PATH.value),
+        params=lambda: dict(
+            model_path=flag_values.value_or_default(_WHISPER_MODEL_PATH)
+        ),
         url="https://github.com/openai/whisper",
         base_model="whisper",
     )
