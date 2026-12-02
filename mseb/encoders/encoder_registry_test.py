@@ -35,6 +35,8 @@ class EncoderRegistryTest(parameterized.TestCase):
       "whisper_base_asr_saliency",
       "laion_clap_encoder",
       "embeddinggemma2",
+      "lco_omni_3b_2605",
+      "lco_omni_3b_2605_frames",
       "genai_llm",
       "openai_llm_with_title_and_context",
       "openai_speech_to_text",

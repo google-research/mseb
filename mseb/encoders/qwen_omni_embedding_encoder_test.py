@@ -22,9 +22,12 @@ from typing import Any, cast
 from unittest import mock
 
 from absl.testing import absltest
+from absl.testing import flagsaver
 from mseb import encoder
 from mseb import types
+from mseb.encoders import encoder_registry
 from mseb.encoders import qwen_omni_embedding_encoder
+from mseb.encoders.registration import qwen_omni_embedding as _  # pylint: disable=unused-import
 import numpy as np
 import pytest
 from safetensors import torch as safetensors_torch
@@ -639,6 +642,76 @@ class QwenOmniEmbeddingEncoderTest(absltest.TestCase):
     )
     self.assertEqual(pil_img.mode, 'RGB')
     self.assertEqual(pil_img.size, (4, 4))
+
+  def test_registered_encoders_respect_prompt_flags(self):
+    default_paired = encoder_registry.get_encoder_metadata(
+        'lco_omni_3b_2605'
+    ).load()
+    self.assertIsInstance(default_paired, encoder.CollectionEncoder)
+    default_paired = cast(encoder.CollectionEncoder, default_paired)
+    default_sound = cast(
+        qwen_omni_embedding_encoder.QwenOmniSoundEncoder,
+        default_paired._encoder_by_input_type[types.Sound],
+    )
+    default_text = cast(
+        qwen_omni_embedding_encoder.QwenOmniTextEncoder,
+        default_paired._encoder_by_input_type[types.Text],
+    )
+    self.assertIsNone(default_sound.prompt_text)
+    self.assertEqual(
+        default_sound.prompt_suffix,
+        qwen_omni_embedding_encoder.LCO_OMNI_CONFIG.audio_prompt_suffix,
+    )
+    self.assertEqual(
+        default_sound.config.max_audio_seconds,
+        qwen_omni_embedding_encoder.LCO_OMNI_CONFIG.max_audio_seconds,
+    )
+    self.assertEqual(
+        default_text.prompt_suffix,
+        qwen_omni_embedding_encoder.LCO_OMNI_CONFIG.text_prompt_suffix,
+    )
+
+    with flagsaver.flagsaver(
+        lco_omni_3b_2605_model_path='/tmp/custom-lco',
+        lco_omni_3b_2605_revision='custom-rev',
+        qwen_omni_query_prompt_text='Find passage:',
+        qwen_omni_query_prompt_suffix='',
+        qwen_omni_document_prompt_template='title: {title} | text: {text}',
+        qwen_omni_document_prompt_suffix='',
+        qwen_omni_max_audio_seconds=0.0,
+    ):
+      paired = encoder_registry.get_encoder_metadata('lco_omni_3b_2605').load()
+      self.assertIsInstance(paired, encoder.CollectionEncoder)
+      paired = cast(encoder.CollectionEncoder, paired)
+      sound_tower = cast(
+          qwen_omni_embedding_encoder.QwenOmniSoundEncoder,
+          paired._encoder_by_input_type[types.Sound],
+      )
+      text_tower = cast(
+          qwen_omni_embedding_encoder.QwenOmniTextEncoder,
+          paired._encoder_by_input_type[types.Text],
+      )
+      self.assertEqual(sound_tower.model_path, '/tmp/custom-lco')
+      self.assertEqual(sound_tower._loader.revision, 'custom-rev')
+      self.assertEqual(sound_tower.prompt_text, 'Find passage:')
+      self.assertEqual(sound_tower.prompt_suffix, '')
+      self.assertIsNone(sound_tower.config.max_audio_seconds)
+      self.assertEqual(
+          text_tower.prompt_template, 'title: {title} | text: {text}'
+      )
+      self.assertEqual(text_tower.prompt_suffix, '')
+
+      frames = encoder_registry.get_encoder_metadata(
+          'lco_omni_3b_2605_frames'
+      ).load()
+      frames = cast(qwen_omni_embedding_encoder.QwenOmniSoundEncoder, frames)
+      self.assertEqual(frames.config.pooling, 'audio_tokens')
+      self.assertIsNone(frames.prompt_text)
+      self.assertEqual(frames.prompt_suffix, '')
+
+    with flagsaver.flagsaver(qwen_omni_max_audio_seconds=-1.0):
+      with self.assertRaises(ValueError):
+        encoder_registry.get_encoder_metadata('lco_omni_3b_2605').load()
 
   def test_tight_mel_padding_matches_full_300s_padding(self):
     loader_tight, proc_tight = self._make_loader(chunk_length=300)
