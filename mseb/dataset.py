@@ -15,9 +15,10 @@
 """MSEB dataset base class."""
 
 import abc
-from typing import Iterator, Optional, Any
+from typing import Any, Iterator, Optional
 
 from absl import flags
+from mseb import flag_values
 from mseb import types
 import pandas as pd
 
@@ -52,8 +53,9 @@ def get_base_path(
   """
   if basepath is not None:
     return basepath
-  if _DATASET_BASEPATH.value is not None:
-    return _DATASET_BASEPATH.value
+  flag_basepath = flag_values.value_or_default(_DATASET_BASEPATH)
+  if flag_basepath is not None:
+    return flag_basepath
   if default_basepath is not None:
     return default_basepath
   raise ValueError(

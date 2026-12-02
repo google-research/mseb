@@ -14,7 +14,9 @@
 
 import os
 from typing import Any
+from unittest import mock
 
+from absl import flags
 from absl.testing import absltest
 from absl.testing import flagsaver
 from mseb import dataset
@@ -140,6 +142,13 @@ class DatasetTest(absltest.TestCase):
     )
     with self.assertRaises(ValueError):
       dataset.get_base_path(None, None)
+
+  @flagsaver.flagsaver(dataset_basepath="/flag/path")
+  def test_get_base_path_unparsed_flags(self):
+    with mock.patch.dict(flags.FLAGS.__dict__, {"__flags_parsed": False}):
+      self.assertEqual(
+          dataset.get_base_path(None, "/default/path"), "/flag/path"
+      )
 
 
 if __name__ == "__main__":
