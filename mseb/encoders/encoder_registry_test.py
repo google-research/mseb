@@ -76,6 +76,17 @@ class EncoderRegistryTest(parameterized.TestCase):
     with mock.patch.dict(flags.FLAGS.__dict__, {"__flags_parsed": False}):
       self.assertEqual(meta.load().model_path, "/flag/whisper.pt")
 
+  def test_load_encoder_with_param_overrides(self):
+    meta = encoder_registry.get_encoder_metadata("whisper_base_speech_to_text")
+    self.assertEqual(meta.load().model_path, "base")
+    with flagsaver.flagsaver(whisper_use_language_hint=False):
+      encoder = meta.load(model_path="/custom/whisper/large-v3.pt")
+    self.assertEqual(encoder.model_path, "/custom/whisper/large-v3.pt")
+    self.assertFalse(encoder.use_language_hint)
+    self.assertEqual(meta.load().model_path, "base")
+    with self.assertRaises(TypeError):
+      meta.load(unknown_param=123)
+
   @parameterized.parameters(
       "whisper_speech_to_text",
       "whisper_base_speech_to_text",

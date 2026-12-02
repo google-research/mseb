@@ -72,9 +72,25 @@ class EncoderMetadata:
   base_model: str | None = None  # Base model name for grouping.
   tags: tuple[str, ...] = ()
 
-  def load(self) -> Encoder:
-    """Loads the encoder."""
-    encoder = self.encoder(**self.params())  # pytype: disable=not-instantiable
+  def load(self, **kwargs: Any) -> Encoder:
+    """Loads the encoder, with `kwargs` overriding the registered params.
+
+    `self.params()` is still evaluated first (so flags must be parsed and
+    default parameter construction still runs), and `kwargs` only override
+    top-level `self.encoder` constructor arguments (so wrapper registrations
+    like `ChunkedSoundEncoder` or `CascadeEncoder` will not forward inner
+    encoder kwargs).
+
+    Args:
+      **kwargs: Keyword arguments overriding top-level `self.encoder`
+        parameters from `self.params()`.
+
+    Returns:
+      An instantiated `Encoder`.
+    """
+    params = dict(self.params())
+    params.update(kwargs)
+    encoder = self.encoder(**params)
     return encoder
 
 
