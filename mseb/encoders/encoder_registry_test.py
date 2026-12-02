@@ -52,6 +52,8 @@ class EncoderRegistryTest(parameterized.TestCase):
       "granite_speech_5.0_470m_turboctc",
       "granite_4.0_1b_speech",
       "granite_speech_5.0_2b",
+      "qwen3_asr_1.7b",
+      "qwen3_asr_0.6b",
       "raw_spectrogram_25ms_10ms_mean",
   )
   def test_load_encoder(self, name):
