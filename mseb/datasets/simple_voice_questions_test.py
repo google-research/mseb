@@ -70,6 +70,55 @@ class SimpleVoiceQuestionsTest(absltest.TestCase):
         self.assertEqual(dataset.base_path, testdata_path)
         self.assertLen(dataset, 4)
 
+  def test_streaming_lookup_caches_recent_url_shards(self):
+    index_df = pd.DataFrame({
+        "utt_id": ["a0", "a1", "b0", "c0", "raw0", "none0", "bad0"],
+        "index": [
+            "utts_a:0",
+            "utts_a:1",
+            "utts_b:0",
+            "utts_c:0",
+            "utts_raw:0",
+            "utts_invalid:0",
+            "utts_invalid:1",
+        ],
+    })
+    shards = {
+        name: pd.DataFrame(
+            {"waveform": [{"bytes": f"{name}{i}".encode()} for i in range(2)]}
+        )
+        for name in ("utts_a", "utts_b", "utts_c")
+    }
+    shards["utts_raw"] = pd.DataFrame({"waveform": [b"raw_bytes"]})
+    shards["utts_invalid"] = pd.DataFrame(
+        {"waveform": [{"bytes": None, "path": "x.wav"}, 123]}
+    )
+
+    def fake_read_parquet(url, columns=None):
+      self.assertEqual(columns, ["waveform"])
+      return shards[url.rsplit("/", 1)[-1].removesuffix(".parquet")]
+
+    lookup = svq._UttLookup(base_path="", utt_index_df=index_df, streaming=True)
+    with mock.patch.object(
+        svq.pd, "read_parquet", side_effect=fake_read_parquet, autospec=True
+    ) as read_parquet:
+      # Access a0 -> b0 -> a1 -> c0 to verify LRU promotion keeps utts_a cached
+      # and evicts utts_b instead.
+      self.assertEqual(lookup("a0"), b"utts_a0")
+      self.assertEqual(lookup("b0"), b"utts_b0")
+      self.assertEqual(lookup("a1"), b"utts_a1")
+      self.assertEqual(read_parquet.call_count, 2)
+      self.assertEqual(lookup("c0"), b"utts_c0")  # Evicts utts_b.
+      self.assertEqual(lookup("a0"), b"utts_a0")  # utts_a is still cached.
+      self.assertEqual(read_parquet.call_count, 3)
+      self.assertEqual(lookup("b0"), b"utts_b0")  # Re-fetches evicted utts_b.
+      self.assertEqual(read_parquet.call_count, 4)
+      self.assertEqual(lookup("raw0"), b"raw_bytes")
+      with self.assertRaisesRegex(ValueError, "Unexpected waveform"):
+        lookup("none0")
+      with self.assertRaisesRegex(ValueError, "Unexpected waveform"):
+        lookup("bad0")
+
   def test_parquet_reading(self):
     """Verifies reading from Parquet task and audio files."""
     testdata_path = os.path.join(

@@ -15,6 +15,7 @@
 """Simple Voice Questions (SVQ) dataset."""
 
 import fnmatch
+import functools
 import glob
 import hashlib
 import io
@@ -26,7 +27,6 @@ import threading
 from typing import Any, Collection, Mapping
 
 import apache_beam as beam
-
 from array_record.python import array_record_module as array_record
 from etils import epath
 from mseb import dataset
@@ -63,6 +63,29 @@ LANGUAGES = [
     "ur",
 ]
 
+# Number of remote (streaming) parquet shards whose waveform columns are kept in
+# memory by `_UttLookup`.
+_MAX_CACHED_URL_SHARDS = 2
+
+
+def _read_parquet_url_waveforms(url: str) -> pd.Series:
+  """Reads the waveform column from a remote Parquet shard."""
+  return pd.read_parquet(url, columns=["waveform"])["waveform"]
+
+
+def _extract_waveform_bytes(waveform: Any) -> bytes:
+  """Extracts raw wav bytes from a Parquet waveform cell."""
+  if isinstance(waveform, dict):
+    wav_bytes = waveform.get("bytes")
+    if isinstance(wav_bytes, bytes):
+      return wav_bytes
+    raise ValueError(
+        f"Unexpected waveform['bytes'] type in parquet: {type(wav_bytes)}"
+    )
+  if isinstance(waveform, bytes):
+    return waveform
+  raise ValueError(f"Unexpected waveform type in parquet: {type(waveform)}")
+
 
 class _UttLookup:
   """A helper class to efficiently look up utterances from array records."""
@@ -81,6 +104,9 @@ class _UttLookup:
         zip(utt_index_df["utt_id"], utt_index_df["index"])
     )
     self.readers: dict[str, Any] = {}
+    self._read_url_waveforms = functools.lru_cache(
+        maxsize=_MAX_CACHED_URL_SHARDS
+    )(_read_parquet_url_waveforms)
 
   def __call__(self, utt_id: str) -> bytes:
     """Retrieves the raw wav bytes for a given utterance ID."""
@@ -90,54 +116,40 @@ class _UttLookup:
     path, idx_str = self.utt_id_to_index[utt_id].rsplit(":", 1)
     idx = int(idx_str)
 
-    if path not in self.readers:
-      if self.streaming:
-        parquet_path = f"https://huggingface.co/datasets/{self.repo_id}/resolve/main/{path}.parquet"
-        self.readers[path] = (
-            "parquet_url",
-            parquet_path,
-        )  # We don't cache read_table for URL to avoid memory bloat
-      else:
-        parquet_path = os.path.join(self.base_path, f"{path}.parquet")
-        array_record_path = os.path.join(self.base_path, f"{path}.array_record")
+    if self.streaming:
+      parquet_url = (
+          f"https://huggingface.co/datasets/{self.repo_id}/resolve/main/"
+          f"{path}.parquet"
+      )
+      return _extract_waveform_bytes(
+          self._read_url_waveforms(parquet_url).iloc[idx]
+      )
 
-        if epath.Path(parquet_path).exists():
-          with epath.Path(parquet_path).open("rb") as f:
-            # Stream bytes natively via epath, restricting memory to 'waveform'
-            self.readers[path] = (
-                "parquet",
-                pq.read_table(io.BytesIO(f.read()), columns=["waveform"]),
-            )
-        elif epath.Path(array_record_path).exists():
+    if path not in self.readers:
+      parquet_path = os.path.join(self.base_path, f"{path}.parquet")
+      array_record_path = os.path.join(self.base_path, f"{path}.array_record")
+
+      if epath.Path(parquet_path).exists():
+        with epath.Path(parquet_path).open("rb") as f:
+          # Stream bytes natively via epath, restricting memory to 'waveform'
           self.readers[path] = (
-              "array_record",
-              array_record.ArrayRecordReader(array_record_path),
+              "parquet",
+              pq.read_table(io.BytesIO(f.read()), columns=["waveform"]),
           )
-        else:
-          raise FileNotFoundError(
-              f"Neither parquet nor array_record found for {path} in"
-              f" {self.base_path}"
-          )
+      elif epath.Path(array_record_path).exists():
+        self.readers[path] = (
+            "array_record",
+            array_record.ArrayRecordReader(array_record_path),
+        )
+      else:
+        raise FileNotFoundError(
+            f"Neither parquet nor array_record found for {path} in"
+            f" {self.base_path}"
+        )
 
     reader_type, reader = self.readers[path]
     if reader_type == "parquet":
-      row = reader["waveform"][idx].as_py()
-      if isinstance(row, dict) and "bytes" in row:
-        return row["bytes"]
-      elif isinstance(row, bytes):
-        return row
-      else:
-        raise ValueError(f"Unexpected waveform type in parquet: {type(row)}")
-    elif reader_type == "parquet_url":
-      # Read only the single row from URL using pandas? Or use fsspec
-      # Reading single row from parquet URL is hard without ParquetDataset.
-      # Let's read the whole file if it's small, or use fsspec
-      # For now, let's try to read it using pandas.
-      df = pd.read_parquet(reader)  # reader is parquet_path
-      row = df.iloc[idx]
-      if "bytes" in row["waveform"]:
-        return row["waveform"]["bytes"]
-      return row["waveform"]
+      return _extract_waveform_bytes(reader["waveform"][idx].as_py())
     else:
       return reader.read([idx])[0]
 
