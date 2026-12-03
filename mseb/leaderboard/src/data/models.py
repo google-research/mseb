@@ -33,6 +33,7 @@ class ModelEntry:
   jsonl_files: Any = dataclasses.field(
       default_factory=list
   )  # list or tuple of .jsonl files
+  jsonl_paths: List[str] = dataclasses.field(default_factory=list)
   tags: List[str] = dataclasses.field(default_factory=list)
   metadata: Dict[str, Any] = dataclasses.field(default_factory=dict)
 
@@ -44,6 +45,8 @@ class ModelEntry:
         self.display_name = self.top_model
     if isinstance(self.jsonl_files, tuple):
       self.jsonl_files = list(self.jsonl_files)
+    if isinstance(self.jsonl_paths, tuple):
+      self.jsonl_paths = list(self.jsonl_paths)
 
   @property
   def has_sub_config(self) -> bool:
@@ -356,3 +359,4 @@ class LeaderboardData:
   task_dfs: Dict[str, Any]  # task_key -> pd.DataFrame
   models: List[ModelEntry]
   model_scores: List[ModelScores] = dataclasses.field(default_factory=list)
+  records: List[EvaluationRecord] = dataclasses.field(default_factory=list)

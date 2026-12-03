@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 import gradio as gr
 import pandas as pd
@@ -27,44 +27,74 @@ from src.data.models import LeaderboardData
 from src.ui.components import create_column_selector
 from src.ui.components import create_leaderboard_table
 from src.ui.components import create_search_bar
+from src.ui.components import resolve_table_column_widths
 from src.utils.formatting import format_dataframe_for_display
+from src.utils.formatting import write_summary_csv
 
 
-def create_overall_tab(data: LeaderboardData) -> gr.TabItem:
-  """Constructs the Overall summary leaderboard tab.
+def _empty_notice_html(visible: bool) -> Any:
+  return gr.update(
+      value=(
+          '<div class="empty-filter-banner">'
+          "No models match the active Model and Task filters. Click "
+          "<strong>Reset</strong> in the Filters pane to restore all models."
+          "</div>"
+      ),
+      visible=visible,
+  )
 
-  Features:
-  - Summary ranking based on macro-averaged SVQ scores across evaluated tasks.
-  - Real-time search filter across model names and configurations.
-  - Dynamic column selector allowing toggling of task columns.
-  - Clickable model repository links and medal rank badges (🥇, 🥈, 🥉).
 
-  Args:
-    data: LeaderboardData containing overall and per-task data.
+def create_overall_tab(
+    data: LeaderboardData,
+    *,
+    initial_overall_df: Optional[pd.DataFrame] = None,
+    return_handles: bool = False,
+) -> Any:
+  """Constructs the Overall summary leaderboard tab."""
+  base_initial = (
+      initial_overall_df if initial_overall_df is not None else data.overall_df
+  )
+  task_column_choices = [t.capitalize() for t in ORDERED_TASK_KEYS]
 
-  Returns:
-    gr.TabItem for the overall tab.
-  """
-  with gr.TabItem("Overall", id="tab-overall"):
+  with gr.TabItem("Overall", id="tab-overall") as tab:
     gr.Markdown(
         """
-            ### Overall MSEB Leaderboard
-            Models are ranked by their **Average ⬆️** score — the unweighted macro-average
-            of normalized SVQ task scores (scaled to 0–100 where higher is always better).
-            Use the search box to filter models and toggle task columns as needed.
+            ## Overall MSEB Leaderboard
+            Models are ranked by their **Average ⬆️** score — the macro-average
+            of normalized task scores (scaled to 0–100 where higher is better).
+            Use the search box to filter models, toggle visible task columns, or
+            refine scope from the **Filters** pane.
             """,
         elem_classes=["markdown-text"],
     )
 
+    base_df_state = gr.State(value=base_initial)
+    has_task_filter_state = gr.State(value=False)
+    initial_display_df = format_dataframe_for_display(
+        base_initial,
+        is_overall=True,
+        add_rank=True,
+    )
+
     with gr.Row(elem_classes=["filter-panel"]):
-      with gr.Column(scale=2):
-        search_box = create_search_bar(
-            placeholder=(
-                "🔍 Search model name (e.g. 'gemini', 'whisper',"
-                " 'asr=truth')..."
-            ),
-            label="Search Models",
-        )
+      with gr.Column(scale=2, min_width=240):
+        with gr.Row(elem_classes=["mseb-search-download-row"]):
+          search_box = create_search_bar(
+              placeholder=(
+                  "🔍 Model name filter (e.g. 'gemini', 'whisper', 'gemma')..."
+              ),
+              label="Model name filter",
+          )
+          csv_download_btn = gr.DownloadButton(
+              label="📥 Download CSV",
+              value=write_summary_csv(
+                  initial_display_df, prefix="mseb_overall_"
+              ),
+              size="sm",
+              variant="secondary",
+              scale=0,
+              elem_classes=["mseb-compact-btn"],
+          )
       with gr.Column(scale=3):
         with gr.Row(elem_classes=["column-selector-header"]):
           gr.Markdown(
@@ -74,9 +104,10 @@ def create_overall_tab(data: LeaderboardData) -> gr.TabItem:
               "Deselect all",
               size="sm",
               variant="secondary",
+              scale=0,
+              min_width=105,
               elem_classes=["toggle-all-btn"],
           )
-        task_column_choices = [t.capitalize() for t in ORDERED_TASK_KEYS]
         col_selector = create_column_selector(
             choices=task_column_choices,
             default_selected=task_column_choices,
@@ -84,37 +115,73 @@ def create_overall_tab(data: LeaderboardData) -> gr.TabItem:
             show_label=False,
         )
 
-    # Initial display DataFrame
-    initial_display_df = format_dataframe_for_display(
-        data.overall_df,
-        is_overall=True,
-        add_rank=True,
+    if base_initial.empty:
+      empty_html = (
+          '<div class="empty-filter-banner">'
+          "No models match the active filters."
+          "</div>"
+      )
+    else:
+      empty_html = ""
+    empty_banner = gr.HTML(
+        value=empty_html,
+        visible=base_initial.empty,
     )
+
     table = create_leaderboard_table(initial_display_df)
 
-    # Interactive event handler for search and column toggle
-    def update_overall_view(
+    def render_overall_view(
+        base_df: pd.DataFrame,
         search_query: str,
         selected_tasks: Optional[List[str]],
-    ) -> pd.DataFrame:
+        has_task_filter: bool = False,
+    ) -> Tuple[Any, Any, str]:
       if selected_tasks is None:
         selected_tasks = task_column_choices
+      if base_df is None or base_df.empty:
+        empty_df = pd.DataFrame(columns=["Rank", "Model", "Tags", "Average ⬆️"])
+        return (
+            gr.update(
+                value=empty_df,
+                column_widths=resolve_table_column_widths(empty_df),
+            ),
+            _empty_notice_html(True),
+            write_summary_csv(empty_df, prefix="mseb_overall_"),
+        )
 
-      # 1. Filter by search query on base DataFrame
       filtered = filter_leaderboard_df(
-          data.overall_df,
+          base_df,
           search_query=search_query,
           selected_columns=None,
       )
+      if filtered.empty:
+        empty_df = pd.DataFrame(columns=["Rank", "Model", "Tags", "Average ⬆️"])
+        return (
+            gr.update(
+                value=empty_df,
+                column_widths=resolve_table_column_widths(empty_df),
+            ),
+            _empty_notice_html(True),
+            write_summary_csv(empty_df, prefix="mseb_overall_"),
+        )
 
-      # 2. Dynamically recompute Average ⬆️ based on selected_tasks
+      if selected_tasks and has_task_filter:
+        non_empty_tasks = [
+            c
+            for c in selected_tasks
+            if c in base_df.columns and base_df[c].notna().any()
+        ]
+        avg_cols = non_empty_tasks if non_empty_tasks else list(selected_tasks)
+      elif selected_tasks:
+        avg_cols = list(selected_tasks)
+      else:
+        avg_cols = []
+
       filtered = compute_dynamic_overall_average(
           filtered,
-          selected_task_columns=selected_tasks,
+          selected_task_columns=avg_cols,
       )
 
-      # 3. Select visible columns (maintaining alphabetical / canonical task
-      # order)
       selected_set = set(selected_tasks)
       ordered_selected_tasks = [
           c
@@ -131,53 +198,123 @@ def create_overall_tab(data: LeaderboardData) -> gr.TabItem:
           desired_cols.append(url_col)
 
       filtered = filtered[[c for c in desired_cols if c in filtered.columns]]
-
-      # 4. Format for display with dynamic rank badges
-      return format_dataframe_for_display(
+      formatted = format_dataframe_for_display(
           filtered,
           is_overall=True,
           add_rank=True,
       )
+      return (
+          gr.update(
+              value=formatted,
+              column_widths=resolve_table_column_widths(formatted),
+          ),
+          _empty_notice_html(formatted.empty),
+          write_summary_csv(formatted, prefix="mseb_overall_"),
+      )
 
-    # Wire up dynamic event listeners
-    search_box.change(
-        fn=update_overall_view,
-        inputs=[search_box, col_selector],
-        outputs=[table],
+    def sync_overall_from_global(
+        new_df: pd.DataFrame,
+        search_query: str,
+        selected_tasks: Optional[List[str]],
+        has_task_filter: bool = False,
+    ) -> Tuple[Any, bool, Any, Any, str]:
+      disp, notice, csv_path = render_overall_view(
+          new_df,
+          search_query,
+          selected_tasks,
+          has_task_filter=bool(has_task_filter),
+      )
+      return new_df, bool(has_task_filter), disp, notice, csv_path
+
+    search_box.input(
+        fn=render_overall_view,
+        inputs=[
+            base_df_state,
+            search_box,
+            col_selector,
+            has_task_filter_state,
+        ],
+        outputs=[table, empty_banner, csv_download_btn],
     )
 
     def on_col_selector_change(
+        base_df: pd.DataFrame,
         search_query: str,
         selected_tasks: Optional[List[str]],
-    ) -> Tuple[pd.DataFrame, str]:
+        has_task_filter: bool = False,
+    ) -> Tuple[Any, Any, str, str]:
       selected = selected_tasks if selected_tasks is not None else []
-      updated_df = update_overall_view(search_query, selected)
+      updated_df, notice, csv_path = render_overall_view(
+          base_df,
+          search_query,
+          selected,
+          has_task_filter=has_task_filter,
+      )
       btn_label = (
           "Select all" if not selected or len(selected) == 0 else "Deselect all"
       )
-      return updated_df, btn_label
+      return updated_df, notice, btn_label, csv_path
 
-    col_selector.change(
+    col_selector.input(
         fn=on_col_selector_change,
-        inputs=[search_box, col_selector],
-        outputs=[table, toggle_btn],
+        inputs=[
+            base_df_state,
+            search_box,
+            col_selector,
+            has_task_filter_state,
+        ],
+        outputs=[table, empty_banner, toggle_btn, csv_download_btn],
     )
 
     def on_toggle_btn_click(
+        base_df: pd.DataFrame,
         search_query: str,
         current_selected: Optional[List[str]],
-    ) -> Tuple[List[str], str, pd.DataFrame]:
+        has_task_filter: bool = False,
+    ) -> Tuple[List[str], str, Any, Any, str]:
       if current_selected and len(current_selected) > 0:
         new_selected = []
         new_label = "Select all"
       else:
         new_selected = task_column_choices
         new_label = "Deselect all"
-      updated_df = update_overall_view(search_query, new_selected)
-      return new_selected, new_label, updated_df
+      updated_df, notice, csv_path = render_overall_view(
+          base_df,
+          search_query,
+          new_selected,
+          has_task_filter=has_task_filter,
+      )
+      return new_selected, new_label, updated_df, notice, csv_path
 
     toggle_btn.click(
         fn=on_toggle_btn_click,
-        inputs=[search_box, col_selector],
-        outputs=[col_selector, toggle_btn, table],
+        inputs=[
+            base_df_state,
+            search_box,
+            col_selector,
+            has_task_filter_state,
+        ],
+        outputs=[
+            col_selector,
+            toggle_btn,
+            table,
+            empty_banner,
+            csv_download_btn,
+        ],
     )
+
+  if return_handles:
+    return {
+        "tab": tab,
+        "base_df_state": base_df_state,
+        "has_task_filter_state": has_task_filter_state,
+        "search_box": search_box,
+        "col_selector": col_selector,
+        "toggle_btn": toggle_btn,
+        "empty_banner": empty_banner,
+        "table": table,
+        "csv_download_btn": csv_download_btn,
+        "render_overall_view": render_overall_view,
+        "sync_overall_from_global": sync_overall_from_global,
+    }
+  return tab

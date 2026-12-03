@@ -30,6 +30,7 @@ import os
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.config import CLUSTERING_TARGETS
+from src.config import normalize_lang_code
 from src.config import resolve_results_dir
 from src.config import RESOURCE_METRIC_KEYS
 from src.config import TASK_PRIMARY_METRICS
@@ -154,6 +155,23 @@ def _resolve_task_type_arg(tm_dict: Mapping[str, Any]) -> str:
   return ""
 
 
+def _extract_eval_langs(tm_dict: Mapping[str, Any]) -> List[str]:
+  """Extracts deduplicated, canonical BCP-47 locales from task_metadata."""
+  raw_langs = tm_dict.get("eval_langs")
+  if not isinstance(raw_langs, list):
+    return []
+  seen: set[str] = set()
+  normalized: List[str] = []
+  for item in raw_langs:
+    if item is None:
+      continue
+    norm = normalize_lang_code(str(item))
+    if norm and norm not in seen:
+      seen.add(norm)
+      normalized.append(norm)
+  return normalized
+
+
 def _resolve_model_metadata(
     dir_path: str, results_dir: str, cache: Dict[str, Dict[str, Any]]
 ) -> Dict[str, Any]:
@@ -226,7 +244,7 @@ def discover_models(results_dir: Optional[str] = None) -> List[ModelEntry]:
 
   abs_results_dir = os.path.abspath(resolved_path)
   metadata_cache: Dict[str, Dict[str, Any]] = {}
-  entries: List[ModelEntry] = []
+  discovered_dirs: List[Tuple[bool, str, str, List[str], List[str]]] = []
 
   try:
     for root, dirs, files in os.walk(abs_results_dir, followlinks=True):
@@ -249,34 +267,60 @@ def discover_models(results_dir: Optional[str] = None) -> List[ModelEntry]:
       if not parts:
         continue
 
-      top_model = parts[0]
-      sub_config = "/".join(parts[1:]) if len(parts) > 1 else None
+      is_google_overlay = False
 
-      meta = _resolve_model_metadata(root, abs_results_dir, metadata_cache)
-      meta = dict(meta) if isinstance(meta, dict) else {}
-      raw_name = str(meta.get("name") or "").strip()
-      raw_url = str(meta.get("url") or "").strip()
-      base_name = str(raw_name or top_model)
-      url = str(raw_url or "")
-
-      display_name = f"{base_name} ({sub_config})" if sub_config else base_name
-
-      entries.append(
-          ModelEntry(
-              entry_id=rel_path,
-              top_model=top_model,
-              sub_config=sub_config,
-              display_name=display_name,
-              url=url,
-              dir_path=root,
-              jsonl_files=list(jsonl_files),
-              tags=[sub_config] if sub_config else [],
-              metadata=meta,
-          )
+      discovered_dirs.append(
+          (is_google_overlay, "/".join(parts), root, parts, jsonl_files)
       )
   except OSError as e:
     logger.error("Filesystem traversal error in %s: %s", abs_results_dir, e)
 
+  discovered_dirs.sort(key=lambda item: (item[0], item[1].lower()))
+
+  entries_by_id: Dict[str, ModelEntry] = {}
+  for (
+      is_google_overlay,
+      logical_rel_path,
+      root,
+      parts,
+      jsonl_files,
+  ) in discovered_dirs:
+    full_paths = [os.path.join(root, f) for f in jsonl_files]
+    if logical_rel_path in entries_by_id:
+      existing = entries_by_id[logical_rel_path]
+      seen_files = set(existing.jsonl_files)
+      for fname, fpath in zip(jsonl_files, full_paths):
+        if fname not in seen_files:
+          seen_files.add(fname)
+          existing.jsonl_files.append(fname)
+          existing.jsonl_paths.append(fpath)
+      continue
+
+    top_model = parts[0]
+    sub_config = "/".join(parts[1:]) if len(parts) > 1 else None
+
+    meta = dict(_resolve_model_metadata(root, abs_results_dir, metadata_cache))
+    raw_name = str(meta.get("name") or "").strip()
+    raw_url = str(meta.get("url") or "").strip()
+    base_name = str(raw_name or top_model)
+    url = str(raw_url or "")
+
+    display_name = f"{base_name} ({sub_config})" if sub_config else base_name
+
+    entries_by_id[logical_rel_path] = ModelEntry(
+        entry_id=logical_rel_path,
+        top_model=top_model,
+        sub_config=sub_config,
+        display_name=display_name,
+        url=url,
+        dir_path=root,
+        jsonl_files=list(jsonl_files),
+        jsonl_paths=full_paths,
+        tags=[sub_config] if sub_config else [],
+        metadata=meta,
+    )
+
+  entries = list(entries_by_id.values())
   # Deterministic sorting: top_model ascending, then sub_config
   entries.sort(key=lambda e: (e.top_model.lower(), e.sub_config or ""))
   return entries
@@ -501,12 +545,7 @@ def parse_jsonl_file(
           if isinstance(raw_splits, list)
           else []
       )
-      raw_langs = tm_dict.get("eval_langs")
-      eval_langs = (
-          [str(x) for x in raw_langs if x is not None]
-          if isinstance(raw_langs, list)
-          else []
-      )
+      eval_langs = _extract_eval_langs(tm_dict)
       raw_tags = first_raw.get("tags")
       tags = (
           [str(x) for x in raw_tags if x is not None]
@@ -592,12 +631,7 @@ def parse_jsonl_file(
           if isinstance(raw_splits, list)
           else []
       )
-      raw_langs = tm_dict.get("eval_langs")
-      eval_langs = (
-          [str(x) for x in raw_langs if x is not None]
-          if isinstance(raw_langs, list)
-          else []
-      )
+      eval_langs = _extract_eval_langs(tm_dict)
       raw_tags = primary_raw.get("tags")
       tags = (
           [str(x) for x in raw_tags if x is not None]
@@ -659,12 +693,7 @@ def parse_jsonl_file(
           if isinstance(raw_splits, list)
           else []
       )
-      raw_langs = tm_dict.get("eval_langs")
-      eval_langs = (
-          [str(x) for x in raw_langs if x is not None]
-          if isinstance(raw_langs, list)
-          else []
-      )
+      eval_langs = _extract_eval_langs(tm_dict)
       raw_tags = raw.get("tags")
       tags = (
           [str(x) for x in raw_tags if x is not None]
@@ -717,8 +746,10 @@ def load_all_evaluation_data(
   all_records: List[EvaluationRecord] = []
 
   for model in models:
-    for filename in model.jsonl_files:
-      file_path = os.path.join(model.dir_path, filename)
+    file_paths = getattr(model, "jsonl_paths", None) or [
+        os.path.join(model.dir_path, filename) for filename in model.jsonl_files
+    ]
+    for file_path in file_paths:
       records = parse_jsonl_file(file_path, model)
       all_records.extend(records)
 

@@ -508,6 +508,617 @@ def resolve_results_dir(custom_path: Optional[str] = None) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Multilingual Language, Organization, Domain & Speech-Type Taxonomies
+# ---------------------------------------------------------------------------
+LANGUAGE_NAMES: Dict[str, str] = {
+    "ar-EG": "Arabic (Egypt)",
+    "ar-SA": "Arabic (Saudi Arabia)",
+    "ar-x-gulf": "Arabic (Gulf)",
+    "ar-x-levant": "Arabic (Levant)",
+    "ar-x-maghrebi": "Arabic (Maghrebi)",
+    "bn-BD": "Bengali (Bangladesh)",
+    "bn-IN": "Bengali (India)",
+    "de-DE": "German (Germany)",
+    "en": "English",
+    "en-AU": "English (Australia)",
+    "en-GB": "English (UK)",
+    "en-IN": "English (India)",
+    "en-PH": "English (Philippines)",
+    "en-US": "English (US)",
+    "es-ES": "Spanish (Spain)",
+    "fi-FI": "Finnish (Finland)",
+    "fr-FR": "French (France)",
+    "gu-IN": "Gujarati (India)",
+    "hi-IN": "Hindi (India)",
+    "hu-HU": "Hungarian (Hungary)",
+    "id-ID": "Indonesian (Indonesia)",
+    "ja-JP": "Japanese (Japan)",
+    "kn-IN": "Kannada (India)",
+    "ko-KR": "Korean (South Korea)",
+    "ml-IN": "Malayalam (India)",
+    "mr-IN": "Marathi (India)",
+    "nl-NL": "Dutch (Netherlands)",
+    "pl-PL": "Polish (Poland)",
+    "pt-PT": "Portuguese (Portugal)",
+    "ru-RU": "Russian (Russia)",
+    "sw": "Swahili",
+    "ta-IN": "Tamil (India)",
+    "te-IN": "Telugu (India)",
+    "tr-TR": "Turkish (Turkey)",
+    "und": "Non-Speech / Environmental",
+    "ur-IN": "Urdu (India)",
+    "ur-PK": "Urdu (Pakistan)",
+    "vi-VN": "Vietnamese (Vietnam)",
+}
+
+LANGUAGE_FAMILIES: Dict[str, str] = {
+    "ar-EG": "Afro-Asiatic (Arabic)",
+    "ar-SA": "Afro-Asiatic (Arabic)",
+    "ar-x-gulf": "Afro-Asiatic (Arabic)",
+    "ar-x-levant": "Afro-Asiatic (Arabic)",
+    "ar-x-maghrebi": "Afro-Asiatic (Arabic)",
+    "bn-BD": "Indo-Aryan",
+    "bn-IN": "Indo-Aryan",
+    "gu-IN": "Indo-Aryan",
+    "hi-IN": "Indo-Aryan",
+    "mr-IN": "Indo-Aryan",
+    "ur-IN": "Indo-Aryan",
+    "ur-PK": "Indo-Aryan",
+    "kn-IN": "Dravidian",
+    "ml-IN": "Dravidian",
+    "ta-IN": "Dravidian",
+    "te-IN": "Dravidian",
+    "de-DE": "Germanic",
+    "en": "Germanic",
+    "en-AU": "Germanic",
+    "en-GB": "Germanic",
+    "en-IN": "Germanic",
+    "en-PH": "Germanic",
+    "en-US": "Germanic",
+    "nl-NL": "Germanic",
+    "es-ES": "Romance",
+    "fr-FR": "Romance",
+    "pt-PT": "Romance",
+    "pl-PL": "Slavic",
+    "ru-RU": "Slavic",
+    "fi-FI": "Uralic",
+    "hu-HU": "Uralic",
+    "id-ID": "Austronesian",
+    "ja-JP": "Japonic",
+    "ko-KR": "Koreanic",
+    "sw": "Niger-Congo",
+    "tr-TR": "Turkic",
+    "vi-VN": "Austroasiatic",
+    "und": "Non-Speech",
+}
+
+LANGUAGE_GROUP_ORDER: List[str] = [
+    "Germanic",
+    "Indo-Aryan",
+    "Afro-Asiatic (Arabic)",
+    "Dravidian",
+    "Romance",
+    "Slavic",
+    "Uralic",
+    "Japonic",
+    "Koreanic",
+    "Austronesian",
+    "Austroasiatic",
+    "Niger-Congo",
+    "Turkic",
+    "Non-Speech",
+]
+
+_LANG_CANONICAL_BY_LOWER: Dict[str, str] = {
+    code.lower(): code for code in LANGUAGE_NAMES
+}
+_LANG_CODE_BY_DISPLAY_LOWER: Dict[str, str] = {
+    name.lower(): code for code, name in LANGUAGE_NAMES.items()
+}
+
+
+def normalize_lang_code(lang: str) -> str:
+  """Normalizes locale codes and display names (e.g. en_us -> en-US)."""
+  cleaned = str(lang or "").strip()
+  if not cleaned:
+    return ""
+  by_display = _LANG_CODE_BY_DISPLAY_LOWER.get(cleaned.lower())
+  if by_display:
+    return by_display
+  hyphenated = cleaned.replace("_", "-")
+  return _LANG_CANONICAL_BY_LOWER.get(hyphenated.lower(), hyphenated)
+
+
+def get_language_group(lang: str) -> str:
+  """Returns the canonical language group for a locale code."""
+  norm = normalize_lang_code(lang)
+  return LANGUAGE_FAMILIES.get(norm, "Other")
+
+
+MODEL_TYPE_OPTIONS: List[str] = [
+    "LLM",
+    "Embedding",
+    "ASR-AST",
+    "ASR",
+]
+
+ORGANIZATIONS_ORDER: List[str] = [
+    "Google",
+    "OpenAI",
+    "Meta",
+    "Alibaba",
+    "ElevenLabs",
+    "LAION",
+    "Baseline",
+]
+
+BASE_MODEL_METADATA: Dict[str, Dict[str, object]] = {
+    "clap-htsat-unfused": {
+        "org": "LAION",
+        "model_type": "Embedding",
+        "open_weights": True,
+        "architecture": "HTSAT + RoBERTa Dual Encoder",
+        "params": "153M",
+    },
+    "gecko": {
+        "org": "Google",
+        "model_type": "Embedding",
+        "open_weights": False,
+        "architecture": "Cascaded ASR + Gecko Text Embedding",
+        "params": "1.2B",
+    },
+    "gemini-2.5-flash": {
+        "org": "Google",
+        "model_type": "LLM",
+        "open_weights": False,
+        "architecture": "Multimodal Native Audio-Text Transformer",
+        "params": "—",
+    },
+    "gemini-2.5-flash-lite": {
+        "org": "Google",
+        "model_type": "LLM",
+        "open_weights": False,
+        "architecture": "Lightweight Multimodal Audio-Text Transformer",
+        "params": "—",
+    },
+    "gemini-2.5-pro": {
+        "org": "Google",
+        "model_type": "LLM",
+        "open_weights": False,
+        "architecture": "Frontier Multimodal Transformer",
+        "params": "—",
+    },
+    "gemini-3-flash-preview": {
+        "org": "Google",
+        "model_type": "LLM",
+        "open_weights": False,
+        "architecture": "Next-Gen Multimodal Native Audio-Text Model",
+        "params": "—",
+    },
+    "gemini-embedding-001": {
+        "org": "Google",
+        "model_type": "Embedding",
+        "open_weights": False,
+        "architecture": "Cascaded ASR + Gemini Dense Embedding",
+        "params": "—",
+    },
+    "gemini-embedding-2": {
+        "org": "Google",
+        "model_type": "Embedding",
+        "open_weights": False,
+        "architecture": "Native Multimodal Audio-Text-Image Embedding",
+        "params": "—",
+    },
+    "gemma-3-27b-it": {
+        "org": "Google",
+        "model_type": "LLM",
+        "open_weights": True,
+        "architecture": "Gemma 3 27B Instruction-Tuned Transformer",
+        "params": "27B",
+    },
+    "gemma-4-E2B-it": {
+        "org": "Google",
+        "model_type": "LLM",
+        "open_weights": True,
+        "architecture": "Gemma 4 E2B Native Audio-Text-Image Transformer",
+        "params": "2B",
+    },
+    "gemma-4-E4B-it": {
+        "org": "Google",
+        "model_type": "LLM",
+        "open_weights": True,
+        "architecture": "Gemma 4 E4B Native Audio-Text-Image Transformer",
+        "params": "4B",
+    },
+    "gpt-4o-mini": {
+        "org": "OpenAI",
+        "model_type": "LLM",
+        "open_weights": False,
+        "architecture": "GPT-4o Mini Multimodal Transformer",
+        "params": "—",
+    },
+    "gpt-4o-mini-audio": {
+        "org": "OpenAI",
+        "model_type": "LLM",
+        "open_weights": False,
+        "architecture": "GPT-4o Mini Native Audio-Text Transformer",
+        "params": "—",
+    },
+    "gpt-4o-mini-transcribe": {
+        "org": "OpenAI",
+        "model_type": "ASR",
+        "open_weights": False,
+        "architecture": "GPT-4o Mini ASR Model",
+        "params": "—",
+    },
+    "gpt-4o-transcribe": {
+        "org": "OpenAI",
+        "model_type": "ASR",
+        "open_weights": False,
+        "architecture": "GPT-4o ASR Model",
+        "params": "—",
+    },
+    "hubert-large-ls960-ft": {
+        "org": "Meta",
+        "model_type": "Embedding",
+        "open_weights": True,
+        "architecture": "HuBERT Large Self-Supervised Speech Encoder",
+        "params": "316M",
+    },
+    "LCO-Embedding-Omni-3B-2605": {
+        "org": "Alibaba",
+        "model_type": "Embedding",
+        "open_weights": True,
+        "architecture": "Qwen2.5-Omni-3B Audio-Text-Image Thinker",
+        "params": "4.7B",
+    },
+    "perch": {
+        "org": "Google",
+        "model_type": "Embedding",
+        "open_weights": True,
+        "architecture": "EfficientNet-B1 Bioacoustics Encoder",
+        "params": "80M",
+    },
+    "raw-spectrogram": {
+        "org": "Baseline",
+        "model_type": "Embedding",
+        "open_weights": True,
+        "architecture": "Raw Log-Mel / STFT Spectrogram Baseline",
+        "params": "0M",
+    },
+    "scribe-v2": {
+        "org": "ElevenLabs",
+        "model_type": "ASR",
+        "open_weights": False,
+        "architecture": "ElevenLabs Scribe v2 Multilingual ASR",
+        "params": "—",
+    },
+    "wav2vec2-large-960h-lv60": {
+        "org": "Meta",
+        "model_type": "Embedding",
+        "open_weights": True,
+        "architecture": "Wav2Vec 2.0 Large Speech Encoder",
+        "params": "317M",
+    },
+    "whisper-large-v3": {
+        "org": "OpenAI",
+        "model_type": "ASR-AST",
+        "open_weights": True,
+        "architecture": "Whisper Large v3 Multilingual ASR",
+        "params": "1.55B",
+    },
+}
+
+
+def _infer_model_type(top_model: str) -> str:
+  """Infers canonical model type (LLM, Embedding, ASR-AST, ASR) from name."""
+  low = (top_model or "").lower()
+  if "whisper" in low or "granite" in low:
+    return "ASR-AST"
+  if any(
+      tok in low
+      for tok in (
+          "embedding",
+          "gecko",
+          "clap",
+          "perch",
+          "wav2vec",
+          "hubert",
+          "spectrogram",
+      )
+  ):
+    return "Embedding"
+  if any(tok in low for tok in ("transcribe", "scribe", "asr", "canary")):
+    return "ASR"
+  if any(
+      tok in low
+      for tok in ("gemini", "gemma", "gpt-", "qwen", "claude", "llama")
+  ):
+    return "LLM"
+  return "Embedding"
+
+
+def get_model_facet_info(
+    top_model: str,
+    sub_config: Optional[str] = None,
+    metadata: Optional[Dict[str, object]] = None,
+) -> Dict[str, object]:
+  """Returns canonical organization, type, openness, and architecture metadata."""
+  meta = dict(metadata or {})
+  known = dict(BASE_MODEL_METADATA.get(top_model, {}))
+  org = str(
+      meta.get("org") or meta.get("provider") or known.get("org") or "Other"
+  )
+  if org.lower() in ("lco-embedding", "lco") or (
+      org == "Other" and "lco-embedding" in top_model.lower()
+  ):
+    org = "Alibaba"
+  model_type = str(
+      meta.get("model_type")
+      or known.get("model_type")
+      or _infer_model_type(top_model)
+  )
+  if "open_weights" in meta:
+    open_weights = bool(meta["open_weights"])
+  elif "open_weights" in known:
+    open_weights = bool(known["open_weights"])
+  else:
+    open_weights = False
+  sub = (sub_config or "").strip()
+  is_asr_truth = "asr=truth" in sub.lower()
+  return {
+      "org": org,
+      "model_type": model_type,
+      "open_weights": open_weights,
+      "weight_label": "Open Weight" if open_weights else "Closed Weight",
+      "architecture": str(
+          meta.get("architecture")
+          or known.get("architecture")
+          or "Audio / Multimodal Model"
+      ),
+      "params": str(meta.get("params") or known.get("params") or "—"),
+      "is_asr_truth": is_asr_truth,
+  }
+
+
+DOMAIN_OPTIONS: List[str] = [
+    "Health",
+    "Financial",
+    "Civic & Politics",
+    "Audiobook & Read",
+    "Voice Search & Assistant",
+    "Bioacoustics",
+    "Environmental Audio",
+    "Multimodal (Image-Audio)",
+]
+
+SPEAKING_STYLE_OPTIONS: List[str] = ["Dictation", "Spontaneous"]
+DURATION_TYPE_OPTIONS: List[str] = ["Short", "Long"]
+
+
+def classify_task_facets(
+    dataset_name: str,
+    raw_domains: Optional[List[str]] = None,
+    fine_type: str = "",
+) -> Dict[str, List[str]]:
+  """Maps a dataset into canonical UI Domains, Speaking Styles, and Lengths."""
+  dname = (dataset_name or "").strip()
+  dlow = dname.lower()
+  raw_dom_set = {str(d).lower().strip() for d in raw_domains or [] if d}
+  ft_low = (fine_type or "").lower().strip()
+
+  domains: List[str] = []
+  if "medical" in raw_dom_set or "health" in raw_dom_set:
+    domains.append("Health")
+  if "earnings22" in dlow or "financial" in raw_dom_set:
+    domains.append("Financial")
+  if "voxpopuli" in dlow or "civic" in raw_dom_set:
+    domains.append("Civic & Politics")
+  if "librispeech" in dlow or "fleurs" in dlow or "audiobook" in raw_dom_set:
+    domains.append("Audiobook & Read")
+  if dlow.startswith("svq") or dlow.startswith("speechmassive"):
+    domains.append("Voice Search & Assistant")
+  if (
+      "birdset" in dlow
+      or "bioacoustics" in raw_dom_set
+      or "natural sounds" in raw_dom_set
+  ):
+    domains.append("Bioacoustics")
+  if (
+      "fsd50k" in dlow
+      or "environmental" in raw_dom_set
+      or "acoustic" in raw_dom_set
+  ):
+    domains.append("Environmental Audio")
+  if (
+      "flickr8k" in dlow
+      or "spokencoco" in dlow
+      or "image" in raw_dom_set
+      or ft_low in ("imageretrieval", "speechretrieval")
+  ):
+    domains.append("Multimodal (Image-Audio)")
+  if not domains:
+    domains.append("Voice Search & Assistant")
+
+  styles: List[str] = []
+  is_dictation = (
+      "librispeech" in dlow
+      or "fleurs" in dlow
+      or "flickr8k" in dlow
+      or "spokencoco" in dlow
+      or "dictation" in dlow
+      or "dictation" in raw_dom_set
+      or "read" in raw_dom_set
+  )
+  if is_dictation:
+    styles.append("Dictation")
+  elif (
+      "earnings22" in dlow
+      or "voxpopuli" in dlow
+      or dlow.startswith("svq")
+      or dlow.startswith("speechmassive")
+  ):
+    styles.append("Spontaneous")
+
+  durations: List[str] = []
+  is_long = (
+      (dlow.startswith("aaearnings22") and "chunked" not in dlow)
+      or "long" in raw_dom_set
+      or "long-form" in raw_dom_set
+  )
+  if is_long:
+    durations.append("Long")
+  else:
+    durations.append("Short")
+
+  return {
+      "domains": domains,
+      "styles": styles,
+      "durations": durations,
+  }
+
+
+TASK_SUBSET_ORDER: Dict[str, List[str]] = {
+    "classification": [
+        "Birdset",
+        "FSD50KTest",
+        "SVQSpeakerGender",
+        "SpeechMassiveSpeakerGender",
+        "SpeechMassiveIntent",
+    ],
+    "clustering": [
+        "Birdset",
+        "FSD50KTest",
+        "SVQClustering",
+    ],
+    "reasoning": [
+        "SVQSpanInLang",
+        "SVQSpanCrossLang",
+    ],
+    "reranking": [
+        "SVQQuery",
+    ],
+    "retrieval": [
+        "Flickr8k",
+        "SpokenCoco",
+        "SVQDocumentInLang",
+        "SVQDocumentCrossLang",
+        "SVQDocumentSmallIndex",
+        "SVQPassageInLang",
+        "SVQPassageCrossLang",
+    ],
+    "segmentation": [
+        "SVQSalientTermSegmentation",
+        "SVQSalientTermReranking",
+    ],
+    "transcription": [
+        "SVQSpeech",
+        "LibriSpeech",
+        "Fleurs",
+        "AAEarnings22",
+        "AAVoxPopuli",
+    ],
+}
+
+
+def get_task_subset(task_key: str, dataset_name: str) -> str:
+  """Maps an individual dataset name into its UI task subset group."""
+  tkey = (task_key or "").strip().lower()
+  dname = (dataset_name or "").strip()
+  dlow = dname.lower()
+
+  if tkey == "classification":
+    if dlow.startswith("birdset"):
+      return "Birdset"
+    if dlow.startswith("fsd50k"):
+      return "FSD50KTest"
+    if dlow.startswith("svq") and "speakergender" in dlow:
+      return "SVQSpeakerGender"
+    if dlow.startswith("speechmassive") and "speakergender" in dlow:
+      return "SpeechMassiveSpeakerGender"
+    if dlow.startswith("speechmassive") and "intent" in dlow:
+      return "SpeechMassiveIntent"
+  elif tkey == "clustering":
+    if dlow.startswith("birdset"):
+      return "Birdset"
+    if dlow.startswith("fsd50k"):
+      return "FSD50KTest"
+    if dlow.startswith("svq"):
+      return "SVQClustering"
+  elif tkey == "reasoning":
+    if "spaninlang" in dlow:
+      return "SVQSpanInLang"
+    if "spancrosslang" in dlow:
+      return "SVQSpanCrossLang"
+  elif tkey == "reranking":
+    if "query" in dlow and dlow.startswith("svq"):
+      return "SVQQuery"
+  elif tkey == "retrieval":
+    if dlow.startswith("flickr8k"):
+      return "Flickr8k"
+    if dlow.startswith("spokencoco"):
+      return "SpokenCoco"
+    if "smallindex" in dlow and dlow.startswith("svq"):
+      return "SVQDocumentSmallIndex"
+    if "documentinlang" in dlow and dlow.startswith("svq"):
+      return "SVQDocumentInLang"
+    if "documentcrosslang" in dlow and dlow.startswith("svq"):
+      return "SVQDocumentCrossLang"
+    if "passageinlang" in dlow and dlow.startswith("svq"):
+      return "SVQPassageInLang"
+    if "passagecrosslang" in dlow and dlow.startswith("svq"):
+      return "SVQPassageCrossLang"
+  elif tkey == "segmentation":
+    if "salienttermsegmentation" in dlow:
+      return "SVQSalientTermSegmentation"
+    if "salienttermreranking" in dlow:
+      return "SVQSalientTermReranking"
+  elif tkey == "transcription":
+    if dlow.startswith("svq"):
+      return "SVQSpeech"
+    if dlow.startswith("librispeech"):
+      return "LibriSpeech"
+    if dlow.startswith("fleurs"):
+      return "Fleurs"
+    if dlow.startswith("aaearnings22"):
+      return "AAEarnings22"
+    if dlow.startswith("aavoxpopuli"):
+      return "AAVoxPopuli"
+
+  return dname
+
+
+def get_available_task_subsets(
+    task_key: str, available_datasets: List[str]
+) -> List[str]:
+  """Returns ordered subset names present in available_datasets for a task tab."""
+  seen = {get_task_subset(task_key, d) for d in available_datasets}
+  ordered = [
+      s
+      for s in TASK_SUBSET_ORDER.get((task_key or "").strip().lower(), [])
+      if s in seen
+  ]
+  extras = sorted(seen - set(ordered))
+  return ordered + extras
+
+
+def expand_task_subsets(
+    task_key: str,
+    selected_subsets: Optional[List[str]],
+    available_datasets: List[str],
+) -> List[str]:
+  """Expands selected task subsets into ordered matching dataset column names."""
+  if selected_subsets is None:
+    return list(available_datasets)
+  selected_set = set(selected_subsets)
+  return [
+      d
+      for d in available_datasets
+      if get_task_subset(task_key, d) in selected_set
+  ]
+
+
+# ---------------------------------------------------------------------------
 # UI Column Definitions & Metadata Taxonomies
 # ---------------------------------------------------------------------------
 @dataclasses.dataclass(frozen=True)
@@ -576,3 +1187,15 @@ class ModelType(Enum):
     if "instruction-tuned" in type_lower or "⭕" in type_str:
       return ModelType.IFT
     return ModelType.UNKNOWN
+
+
+NON_DATASET_COLS: frozenset[str] = frozenset({
+    "Model",
+    "Tags",
+    "Task Average",
+    "entry_id",
+    "top_model",
+    "sub_config",
+    "url",
+    "Rank",
+})

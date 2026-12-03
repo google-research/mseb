@@ -16,7 +16,11 @@
 
 from __future__ import annotations
 
+import collections
 import math
+import os
+import tempfile
+import threading
 from typing import Optional, Union
 
 import pandas as pd
@@ -27,7 +31,7 @@ from src.config import ORDERED_TASK_KEYS
 def format_score(
     score: Optional[Union[float, int, str]],
     precision: int = 2,
-    default: str = "-",
+    default: str = "—",
 ) -> str:
   """Formats a floating-point score to a fixed-decimal string, returning default for NaN/None."""
   if score is None:
@@ -44,7 +48,7 @@ def format_score(
 def format_percentage(
     score: Optional[Union[float, int, str]],
     precision: int = 1,
-    default: str = "-",
+    default: str = "—",
 ) -> str:
   """Formats a score as a percentage string (e.g. 85.2%)."""
   if score is None:
@@ -61,9 +65,9 @@ def format_percentage(
 
 def format_params(
     params_b: Optional[Union[float, int, str]],
-    default: str = "-",
+    default: str = "—",
 ) -> str:
-  """Formats parameter count in Billions (e.g., 2.5B, 70B, 500M, -)."""
+  """Formats parameter count in Billions (e.g., 2.5B, 70B, 500M, —)."""
   if params_b is None:
     return default
   try:
@@ -124,7 +128,7 @@ def format_dataframe_for_display(
   - Adds 'Rank' column with medal badges (🥇, 🥈, 🥉).
   - Formats Model column into clickable Markdown links using 'url' column.
   - Formats numeric score columns to 2 decimal places.
-  - Replaces NaNs with '-' placeholders.
+  - Replaces NaNs with '—' placeholders.
   - Preserves sort order.
 
   Args:
@@ -185,8 +189,8 @@ def format_dataframe_for_display(
       has_url = url_col in display_df.columns
 
       def _fmt_cell(row_val, url_val):
-        formatted = format_score(row_val, precision=2, default="-")
-        if formatted != "-" and url_val and pd.notna(url_val):
+        formatted = format_score(row_val, precision=2, default="—")
+        if formatted != "—" and url_val and pd.notna(url_val):
           return f"[{formatted}]({url_val})"
         return formatted
 
@@ -198,7 +202,7 @@ def format_dataframe_for_display(
           ]
         else:
           display_df[col] = display_df[col].apply(
-              lambda v: format_score(v, precision=2, default="-")
+              lambda v: format_score(v, precision=2, default="—")
           )
 
   # 4. Drop internal metadata columns and all __url columns so they don't
@@ -229,7 +233,7 @@ def format_dataframe_for_display(
   return display_df
 
 
-def clean_nan_values(df: pd.DataFrame, placeholder: str = "-") -> pd.DataFrame:
+def clean_nan_values(df: pd.DataFrame, placeholder: str = "—") -> pd.DataFrame:
   """Replaces all NaN/None values in DataFrame with a placeholder string."""
   return df.fillna(placeholder)
 
@@ -242,3 +246,49 @@ def export_dataframe_to_csv(df: pd.DataFrame, file_path: str) -> None:
 def export_dataframe_to_json(df: pd.DataFrame, file_path: str) -> None:
   """Exports DataFrame to JSON format."""
   df.to_json(file_path, orient="records", indent=2, force_ascii=False)
+
+
+_CSV_DIR: Optional[str] = None
+_RECENT_CSV_PATHS: dict[str, collections.deque[str]] = {}
+_CSV_LOCK = threading.Lock()
+_MAX_CACHED_CSVS_PER_PREFIX = 128
+
+
+def _get_csv_export_dir() -> str:
+  """Returns a private per-process temporary directory for CSV exports."""
+  global _CSV_DIR
+  if _CSV_DIR is None or not os.path.isdir(_CSV_DIR):
+    _CSV_DIR = tempfile.mkdtemp(prefix="mseb_leaderboard_exports_")
+  return _CSV_DIR
+
+
+def write_summary_csv(
+    df: pd.DataFrame,
+    prefix: str = "mseb_summary_",
+) -> str:
+  """Writes formatted summary CSV to a bounded temp directory and returns its path."""
+  clean = df if df is not None else pd.DataFrame()
+  drop_cols = [
+      c
+      for c in clean.columns
+      if c in ("entry_id", "top_model", "sub_config", "url")
+      or str(c).endswith("__url")
+  ]
+  export_df = clean.drop(columns=drop_cols) if drop_cols else clean
+  with _CSV_LOCK:
+    export_dir = _get_csv_export_dir()
+    fd, tmp_path = tempfile.mkstemp(
+        prefix=prefix, suffix=".csv", dir=export_dir
+    )
+    os.close(fd)
+    export_df.to_csv(tmp_path, index=False, encoding="utf-8")
+    bucket = _RECENT_CSV_PATHS.setdefault(prefix, collections.deque())
+    bucket.append(tmp_path)
+    while len(bucket) > _MAX_CACHED_CSVS_PER_PREFIX:
+      stale = bucket.popleft()
+      try:
+        if os.path.exists(stale):
+          os.remove(stale)
+      except OSError:
+        pass
+  return tmp_path

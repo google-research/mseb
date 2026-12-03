@@ -29,8 +29,14 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 from src.config import ACTIVE_TASK_KEYS
+from src.config import classify_task_facets
+from src.config import get_language_group
+from src.config import get_model_facet_info
 from src.config import get_source_file_url
+from src.config import LANGUAGE_NAMES
 from src.config import MSEB_TASKS
+from src.config import NON_DATASET_COLS
+from src.config import normalize_lang_code
 from src.config import normalize_metric_for_svq
 from src.config import ORDERED_TASK_KEYS
 from src.config import resolve_results_dir
@@ -65,6 +71,15 @@ def _get_base_model_name(entry: ModelEntry) -> str:
   if entry.sub_config and name.endswith(f" ({entry.sub_config})"):
     return name[: -len(f" ({entry.sub_config})")].strip()
   return name
+
+
+def _format_model_tags(entry: ModelEntry) -> str:
+  """Builds comma-separated model type and cascade sub-config tags."""
+  info = get_model_facet_info(entry.top_model, entry.sub_config, entry.metadata)
+  tags = [str(info["model_type"])]
+  if entry.sub_config:
+    tags.append(entry.sub_config)
+  return ", ".join(tags)
 
 
 def _format_dataset_display_name(dataset_name: str, task_key: str) -> str:
@@ -159,7 +174,7 @@ def build_overall_dataframe(
   for mid, entry in models_dict.items():
     row: Dict[str, Any] = {
         "Model": _get_base_model_name(entry),
-        "Tags": entry.sub_config or "-",
+        "Tags": _format_model_tags(entry),
         "entry_id": entry.entry_id,
         "top_model": entry.top_model,
         "sub_config": entry.sub_config or "",
@@ -196,6 +211,9 @@ def build_overall_dataframe(
         try:
           f_val = float(disp_val)
           if t == "transcription":
+            # TODO(mseb-dev): Clamp with max(0.0, 100.0 - f_val) to match
+            # normalize_metric_for_svq so WER > 100% does not score below
+            # missing tasks (0.0).
             norm_val = 100.0 - f_val
           else:
             norm_val = f_val
@@ -307,7 +325,7 @@ def build_task_dataframe(
   for mid, (entry, ds_dict) in model_recs.items():
     row: Dict[str, Any] = {
         "Model": _get_base_model_name(entry),
-        "Tags": entry.sub_config or "-",
+        "Tags": _format_model_tags(entry),
         "entry_id": entry.entry_id,
         "top_model": entry.top_model,
         "sub_config": entry.sub_config or "",
@@ -328,6 +346,9 @@ def build_task_dataframe(
         dataset_vals.append(disp_s)
       else:
         row[ds] = np.nan
+        # TODO(mseb-dev): Normalize/invert lower-is-better tasks (e.g.,
+        # transcription WER -> max(0.0, 100.0 - val)) before imputing 0.0 for
+        # missing datasets; otherwise missing entries get 0% WER (100.0 score).
         dataset_vals.append(0.0)
 
     if dataset_vals:
@@ -518,6 +539,7 @@ def build_leaderboard_tables(
       task_dfs=task_dfs,
       models=models,
       model_scores=model_scores,
+      records=list(records or []),
   )
 
 
@@ -643,6 +665,8 @@ def compute_dynamic_overall_average(
           f_val = float(val)
           t_key = col.lower().strip()
           if t_key == "transcription":
+            # TODO(mseb-dev): Clamp with max(0.0, 100.0 - f_val) (see
+            # build_overall_dataframe).
             norm_val = 100.0 - f_val
           else:
             norm_val = f_val
@@ -692,20 +716,10 @@ def compute_dynamic_task_average(
     return df.copy()
 
   df_copy = df.copy()
-  non_ds_cols = {
-      "Model",
-      "Tags",
-      "Task Average",
-      "entry_id",
-      "top_model",
-      "sub_config",
-      "url",
-      "Rank",
-  }
   all_dataset_cols = [
       c
       for c in df_copy.columns
-      if c not in non_ds_cols and not c.endswith("__url")
+      if c not in NON_DATASET_COLS and not c.endswith("__url")
   ]
 
   if selected_dataset_columns is None:
@@ -731,6 +745,8 @@ def compute_dynamic_task_average(
         except (ValueError, TypeError):
           row_scores.append(0.0)
       else:
+        # TODO(mseb-dev): Normalize/invert lower-is-better tasks before
+        # imputing 0.0 for missing datasets (see build_task_dataframe).
         row_scores.append(0.0)
 
     if active_datasets:
@@ -762,3 +778,436 @@ def compute_dynamic_task_average(
     ).reset_index(drop=True)
 
   return df_copy
+
+
+def parse_lang_selection(
+    selected_langs: Optional[List[str]],
+) -> set[str]:
+  """Extracts normalized BCP-47 locale codes from UI multi-select labels."""
+  out: set[str] = set()
+  for item in selected_langs or []:
+    raw = str(item or "").strip()
+    if not raw:
+      continue
+    direct = normalize_lang_code(raw)
+    if direct in LANGUAGE_NAMES:
+      out.add(direct)
+      continue
+    token = raw.split(" (", 1)[0].split(" — ", 1)[0].strip()
+    norm = normalize_lang_code(token)
+    if norm:
+      out.add(norm)
+  return out
+
+
+def filter_models_by_facets(
+    models: List[ModelEntry],
+    *,
+    selected_model_types: Optional[List[str]] = None,
+    show_asr_truth: bool = False,
+    weight_filter: str = "All",
+    selected_orgs: Optional[List[str]] = None,
+    search_query: str = "",
+) -> List[ModelEntry]:
+  """Filters ModelEntry objects by model type, asr=truth, weight, org, and query."""
+  type_set = {str(t).strip() for t in selected_model_types or [] if t}
+  org_set = {str(o).strip() for o in selected_orgs or [] if o}
+  w_norm = (weight_filter or "All").strip().lower()
+  query = (search_query or "").strip().lower()
+
+  out: List[ModelEntry] = []
+  for m in models:
+    info = get_model_facet_info(m.top_model, m.sub_config, m.metadata)
+    if not show_asr_truth and info["is_asr_truth"]:
+      continue
+    if type_set and info["model_type"] not in type_set:
+      continue
+    if "open" in w_norm and not info["open_weights"]:
+      continue
+    if "closed" in w_norm and info["open_weights"]:
+      continue
+    if org_set and info["org"] not in org_set:
+      continue
+    if query:
+      haystack = " ".join([
+          m.display_name or "",
+          m.top_model or "",
+          m.sub_config or "",
+          m.entry_id or "",
+          str(info["model_type"]),
+          str(info["org"]),
+          str(info["architecture"]),
+      ]).lower()
+      if query not in haystack:
+        continue
+    out.append(m)
+  return out
+
+
+def filter_records_by_facets(
+    records: List[EvaluationRecord],
+    *,
+    allowed_entry_ids: Optional[set[str]] = None,
+    selected_lang_groups: Optional[List[str]] = None,
+    selected_langs: Optional[List[str]] = None,
+    selected_domains: Optional[List[str]] = None,
+    selected_styles: Optional[List[str]] = None,
+    selected_durations: Optional[List[str]] = None,
+) -> List[EvaluationRecord]:
+  """Filters EvaluationRecord entries by model IDs and task facets."""
+  group_set = {str(g).strip() for g in selected_lang_groups or [] if g}
+  lang_set = parse_lang_selection(selected_langs)
+  has_lang_filter = bool(group_set or lang_set)
+  domain_set = {str(d).strip() for d in selected_domains or [] if d}
+  style_set = {str(s).strip() for s in selected_styles or [] if s}
+  dur_set = {str(d).strip() for d in selected_durations or [] if d}
+
+  out: List[EvaluationRecord] = []
+  for rec in records:
+    if (
+        allowed_entry_ids is not None
+        and rec.model_entry.entry_id not in allowed_entry_ids
+    ):
+      continue
+
+    if has_lang_filter:
+      rec_langs = [normalize_lang_code(l) for l in rec.eval_langs or [] if l]
+      matches_lang = any(
+          (l in lang_set) or (get_language_group(l) in group_set)
+          for l in rec_langs
+      )
+      if not matches_lang:
+        continue
+
+    if domain_set or style_set or dur_set:
+      tm = rec.task_metadata
+      facets = classify_task_facets(
+          rec.dataset_name,
+          raw_domains=tm.domains if tm else [],
+          fine_type=tm.type if tm else "",
+      )
+      if domain_set and not (set(facets["domains"]) & domain_set):
+        continue
+      if style_set and not (set(facets["styles"]) & style_set):
+        continue
+      if dur_set and not (set(facets["durations"]) & dur_set):
+        continue
+
+    out.append(rec)
+  return out
+
+
+def build_models_catalog_df(
+    models: List[ModelEntry],
+    records: List[EvaluationRecord],
+    overall_df: Optional[pd.DataFrame] = None,
+) -> pd.DataFrame:
+  """Builds a curated Models directory DataFrame for the Models view."""
+  score_by_eid: Dict[str, float] = {}
+  if (
+      overall_df is not None
+      and not overall_df.empty
+      and "entry_id" in overall_df.columns
+  ):
+    for _, row in overall_df.iterrows():
+      eid = str(row.get("entry_id") or "")
+      if eid and pd.notna(row.get("Average ⬆️")):
+        score_by_eid[eid] = float(row["Average ⬆️"])
+
+  cats_by_eid: Dict[str, set[str]] = {}
+  ds_by_eid: Dict[str, set[str]] = {}
+  for rec in records:
+    tname = rec.task_name.lower().strip()
+    if tname in MSEB_TASKS and not MSEB_TASKS[tname].is_active:
+      continue
+    eid = rec.model_entry.entry_id
+    cats_by_eid.setdefault(eid, set()).add(tname.capitalize())
+    ds_by_eid.setdefault(eid, set()).add(rec.dataset_name)
+
+  rows: List[Dict[str, Any]] = []
+  for m in models:
+    info = get_model_facet_info(m.top_model, m.sub_config, m.metadata)
+    name = m.display_name or m.top_model
+    model_cell = (
+        f"[{name}]({m.url})"
+        if (m.url and m.url.startswith(("http://", "https://")))
+        else name
+    )
+    cats = sorted(cats_by_eid.get(m.entry_id, set()))
+    avg = score_by_eid.get(m.entry_id)
+    rows.append({
+        "Model": model_cell,
+        "Type": info["model_type"],
+        "Organization": info["org"],
+        "Weights": info["weight_label"],
+        "Variant": m.sub_config or "Native",
+        "Params": info["params"],
+        "Architecture": info["architecture"],
+        "Overall Avg ⬆️": f"{avg:.2f}" if avg is not None else "—",
+        "Datasets": len(ds_by_eid.get(m.entry_id, set())),
+        "Evaluated Categories": ", ".join(cats) if cats else "—",
+        "_sort_avg": avg if avg is not None else -1.0,
+    })
+
+  df = pd.DataFrame(rows)
+  if not df.empty:
+    df = (
+        df.sort_values(by=["_sort_avg", "Datasets"], ascending=[False, False])
+        .drop(columns=["_sort_avg"])
+        .reset_index(drop=True)
+    )
+  else:
+    df = pd.DataFrame(
+        columns=[
+            "Model",
+            "Type",
+            "Organization",
+            "Weights",
+            "Variant",
+            "Params",
+            "Architecture",
+            "Overall Avg ⬆️",
+            "Datasets",
+            "Evaluated Categories",
+        ]
+    )
+  return df
+
+
+def build_tasks_catalog_df(records: List[EvaluationRecord]) -> pd.DataFrame:
+  """Builds a curated Tasks directory DataFrame for the Tasks view."""
+  by_ds: Dict[str, Dict[str, Any]] = {}
+  for rec in records:
+    tname = rec.task_name.lower().strip()
+    if tname in MSEB_TASKS and not MSEB_TASKS[tname].is_active:
+      continue
+    ds = rec.dataset_name
+    entry = by_ds.get(ds)
+    if entry is None:
+      tm = rec.task_metadata
+      facets = classify_task_facets(
+          ds,
+          raw_domains=tm.domains if tm else [],
+          fine_type=tm.type if tm else "",
+      )
+      langs = sorted(
+          {normalize_lang_code(l) for l in rec.eval_langs or [] if l}
+      )
+      groups = sorted({get_language_group(l) for l in langs if l})
+      ref = str(tm.reference or "").strip() if tm else ""
+      ds_cell = (
+          f"[{ds}]({ref})" if ref.startswith(("http://", "https://")) else ds
+      )
+      by_ds[ds] = {
+          "Dataset": ds_cell,
+          "Category": tname.capitalize(),
+          "Domain(s)": ", ".join(facets["domains"]),
+          "Type": ", ".join(facets["styles"] + facets["durations"]),
+          "Language(s)": ", ".join(langs) if langs else "—",
+          "Language Group(s)": ", ".join(groups) if groups else "—",
+          "Primary Metric": (
+              rec.main_score_name or TASK_PRIMARY_METRICS.get(tname, "—")
+          ),
+          "_models": {rec.model_entry.entry_id},
+          "_ds_name": ds,
+      }
+    else:
+      entry["_models"].add(rec.model_entry.entry_id)
+
+  rows: List[Dict[str, Any]] = []
+  for item in by_ds.values():
+    item_copy = dict(item)
+    item_copy["Models Evaluated"] = len(item_copy.pop("_models"))
+    rows.append(item_copy)
+
+  df = pd.DataFrame(rows)
+  if not df.empty:
+    df = (
+        df.sort_values(by=["Category", "_ds_name"])
+        .drop(columns=["_ds_name"])
+        .reset_index(drop=True)
+    )
+  else:
+    df = pd.DataFrame(
+        columns=[
+            "Dataset",
+            "Category",
+            "Domain(s)",
+            "Type",
+            "Language(s)",
+            "Language Group(s)",
+            "Primary Metric",
+            "Models Evaluated",
+        ]
+    )
+  return df
+
+
+def _collect_normalized_langs(records: List[EvaluationRecord]) -> set[str]:
+  """Collects normalized non-empty BCP-47 locale codes from evaluation records."""
+  langs: set[str] = set()
+  for rec in records:
+    for lang in rec.eval_langs or []:
+      if lang:
+        norm = normalize_lang_code(lang)
+        if norm:
+          langs.add(norm)
+  return langs
+
+
+def _is_active_task(task_name: str) -> bool:
+  """Returns True when a task name is active (or unknown to MSEB_TASKS)."""
+  tname = task_name.lower().strip()
+  return not (tname in MSEB_TASKS and not MSEB_TASKS[tname].is_active)
+
+
+def _count_non_asr_truth_models(models: List[ModelEntry]) -> int:
+  """Counts models excluding oracle asr=truth variants."""
+  return sum(
+      1
+      for m in models
+      if not get_model_facet_info(m.top_model, m.sub_config, m.metadata)[
+          "is_asr_truth"
+      ]
+  )
+
+
+def compute_filtered_views(
+    data: LeaderboardData,
+    *,
+    selected_model_types: Optional[List[str]] = None,
+    show_asr_truth: bool = False,
+    weight_filter: str = "All",
+    selected_orgs: Optional[List[str]] = None,
+    selected_lang_groups: Optional[List[str]] = None,
+    selected_langs: Optional[List[str]] = None,
+    selected_domains: Optional[List[str]] = None,
+    selected_styles: Optional[List[str]] = None,
+    selected_durations: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+  """Recomputes Overall, per-task, Models, Tasks, and KPIs under active filters."""
+  filtered_models = filter_models_by_facets(
+      data.models,
+      selected_model_types=selected_model_types,
+      show_asr_truth=show_asr_truth,
+      weight_filter=weight_filter,
+      selected_orgs=selected_orgs,
+      search_query="",
+  )
+  allowed_ids = {m.entry_id for m in filtered_models}
+
+  has_task_filter = bool(
+      selected_lang_groups
+      or selected_langs
+      or selected_domains
+      or selected_styles
+      or selected_durations
+  )
+
+  all_recs = data.records or []
+  task_only_records = filter_records_by_facets(
+      all_recs,
+      allowed_entry_ids=None,
+      selected_lang_groups=selected_lang_groups,
+      selected_langs=selected_langs,
+      selected_domains=selected_domains,
+      selected_styles=selected_styles,
+      selected_durations=selected_durations,
+  )
+  scoped_records = [
+      r for r in task_only_records if r.model_entry.entry_id in allowed_ids
+  ]
+
+  if has_task_filter:
+    eval_mids = {r.model_entry.entry_id for r in scoped_records}
+    active_models = [m for m in filtered_models if m.entry_id in eval_mids]
+  else:
+    active_models = filtered_models
+
+  overall_df = build_overall_dataframe(
+      records=scoped_records,
+      models=active_models,
+  )
+  if has_task_filter and not overall_df.empty:
+    scoped_cat_cols = [
+        t.capitalize()
+        for t in ORDERED_TASK_KEYS
+        if t.capitalize() in overall_df.columns
+        and overall_df[t.capitalize()].notna().any()
+    ]
+    if scoped_cat_cols:
+      overall_df = compute_dynamic_overall_average(
+          overall_df,
+          selected_task_columns=scoped_cat_cols,
+      )
+
+  task_dfs: Dict[str, pd.DataFrame] = {}
+  for t in ORDERED_TASK_KEYS:
+    task_dfs[t] = build_task_dataframe(
+        records=scoped_records,
+        task_name=t,
+        models=active_models,
+    )
+
+  models_df = build_models_catalog_df(
+      active_models,
+      scoped_records,
+      overall_df=overall_df,
+  )
+  if show_asr_truth:
+    tasks_catalog_records = task_only_records
+  else:
+    tasks_catalog_records = [
+        r
+        for r in task_only_records
+        if not get_model_facet_info(
+            r.model_entry.top_model,
+            r.model_entry.sub_config,
+            r.model_entry.metadata,
+        )["is_asr_truth"]
+    ]
+  tasks_df = build_tasks_catalog_df(tasks_catalog_records)
+
+  total_langs = len(_collect_normalized_langs(all_recs))
+  active_langs = len(_collect_normalized_langs(scoped_records))
+  active_all_recs = [r for r in all_recs if _is_active_task(r.task_name)]
+  active_scoped_recs = [
+      r for r in scoped_records if _is_active_task(r.task_name)
+  ]
+  total_tasks = len({r.dataset_name for r in active_all_recs})
+  active_tasks = len({r.dataset_name for r in active_scoped_recs})
+  active_types = len({r.task_name for r in active_scoped_recs})
+  total_types = len(ACTIVE_TASK_KEYS)
+
+  active_filter_count = (
+      (1 if selected_model_types else 0)
+      + (1 if show_asr_truth else 0)
+      + (1 if (weight_filter or "All") != "All" else 0)
+      + (1 if selected_orgs else 0)
+      + (1 if selected_lang_groups else 0)
+      + (1 if selected_langs else 0)
+      + (1 if selected_domains else 0)
+      + (1 if selected_styles else 0)
+      + (1 if selected_durations else 0)
+  )
+
+  return {
+      "overall_df": overall_df,
+      "task_dfs": task_dfs,
+      "models_df": models_df,
+      "tasks_df": tasks_df,
+      "records": scoped_records,
+      "models": active_models,
+      "has_task_filter": has_task_filter,
+      "kpis": {
+          "active_langs": active_langs,
+          "total_langs": total_langs,
+          "active_tasks": active_tasks,
+          "total_tasks": total_tasks,
+          "active_types": active_types,
+          "total_types": total_types,
+          "active_models": _count_non_asr_truth_models(active_models),
+          "total_models": _count_non_asr_truth_models(data.models),
+          "active_filter_count": active_filter_count,
+      },
+  }

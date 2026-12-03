@@ -28,9 +28,11 @@ CITATION_BUTTON_TEXT = r"""
 """
 
 ABOUT_MARKDOWN = """
-# About Massive Sound Embedding Benchmark (MSEB)
+## About Massive Sound Embedding Benchmark (MSEB)
 
-The **Massive Sound Embedding Benchmark (MSEB)** is a unified, multilingual benchmark designed to rigorously evaluate the capabilities of speech, audio, and multimodal foundation models. MSEB standardizes evaluation across 9 distinct speech and acoustic tasks comprising over 275 datasets in dozens of languages and acoustic domains.
+The **Massive Sound Embedding Benchmark (MSEB)** evaluates speech, audio, and multimodal foundation models across 7 task families, 330+ evaluation datasets, and dozens of languages and acoustic domains.
+
+**Resources:** [NeurIPS 2025 Paper ↗](https://proceedings.neurips.cc/paper_files/paper/2025/file/2c878aec1c052a835511c262033ad348-Paper-Datasets_and_Benchmarks_Track.pdf) &bull; [NeurIPS Poster ↗](https://neurips.cc/virtual/2025/loc/san-diego/poster/121597) &bull; [GitHub Repository ↗](https://github.com/google-research/mseb) &bull; [Documentation ↗](https://github.com/google-research/mseb/tree/main/docs)
 
 ---
 
@@ -48,7 +50,7 @@ The **Massive Sound Embedding Benchmark (MSEB)** is a unified, multilingual benc
 
 ### 3. 🧠 Reasoning (⬆️ Higher is better)
 - **Objective:** Spoken question answering and contextual text span identification given spoken audio inputs.
-- **Primary Metric:** `GmeanF1` (Geometric Mean F1 score balancing answer vs no-answer questions: $\\sqrt{\\text{F1}_{\\text{No Answer}} \\cdot \\text{F1}_{\\text{Answer}}}$).
+- **Primary Metric:** `GmeanF1` (Geometric Mean F1 score balancing answer vs no-answer questions: √(F1_NoAnswer × F1_Answer)).
 - **Datasets:** SVQ In-Language Span Reasoning (17 locales) and SVQ Cross-Language Span Reasoning (10 locales).
 
 ### 4. 🔀 Reranking (⬆️ Higher is better)
@@ -62,26 +64,26 @@ The **Massive Sound Embedding Benchmark (MSEB)** is a unified, multilingual benc
 - **Datasets:** 112 datasets including Document In-Language & Cross-Language Retrieval, Passage In-Language & Cross-Language Retrieval, Small Index evaluations, and Multimodal Audio-Visual Retrieval (Flickr8k, SpokenCOCO).
 
 ### 6. ✂️ Segmentation (⬆️ Higher is better)
-- **Objective:** Detect precise temporal boundaries (start/end timestamps within tolerance $\\tau$) and classify salient spoken terms.
+- **Objective:** Detect precise temporal boundaries (start/end timestamps within tolerance τ) and classify salient spoken terms.
 - **Primary Metric:** `TimestampsAndEmbeddingsAccuracy` (Overall Accuracy requiring both timestamp alignment and correct label identification).
 - **Datasets:** SVQ Multilingual Salient Term Segmentation across 26 languages.
 
 ### 7. ✍️ Transcription (⬇️ Lower is better)
 - **Objective:** Automatic speech recognition (ASR) converting spoken audio into verbatim text.
-- **Primary Metric:** `WER` (Word Error Rate: $\\frac{S + D + I}{N}$).
-- **Datasets:** SVQ Speech Transcription across 26 languages and dialects.
+- **Primary Metric:** `WER` (Word Error Rate: (S + D + I) / N).
+- **Datasets:** SVQ Speech Transcription across 26 languages and dialects, Artificial Analysis Earnings22 & VoxPopuli, LibriSpeech, and FLEURS.
 
 ---
 
-## SVQ Macro-Averaging Methodology
+## Macro-Averaging Methodology
 
 1. **Orientation Normalization:**
-   - For higher-is-better metrics (Accuracy, VMeasure, GmeanF1, MAP, MRR), scores $[0, 1]$ are scaled to percentages $[0, 100]$.
-   - For lower-is-better error metrics (WER, SER), scores are inverted: $\\max(0, 100 - \\text{WER}\\%)$.
-   - For distance metrics (CED, FAD), scores are mapped smoothly: $\\frac{100}{1 + \\text{distance}}$.
-2. **Task & Overall SVQ Macro-Averaging:**
-   - For each model and task, the mean of evaluated SVQ dataset scores is computed.
-   - The **Average ⬆️** score is computed as the unweighted macro-average (`nanmean`) across all evaluated tasks. Unevaluated tasks do not penalize or drop sparse models.
+   - For higher-is-better metrics (Accuracy, VMeasure, GmeanF1, MAP, MRR), scores `[0, 1]` are scaled to percentages `[0, 100]`.
+   - For lower-is-better error metrics (WER, SER), scores are inverted: `max(0, 100 − WER%)`.
+   - For distance metrics (CED, FAD), scores are mapped smoothly: `100 / (1 + distance)`.
+2. **Task & Overall Averaging:**
+   - For each model and task, the mean of evaluated dataset scores is computed across the active scope.
+   - The **Average ⬆️** score is computed across active tasks in scope (treating unevaluated tasks as `0.0`), and updates dynamically as you toggle Model and Task filters.
 
 ---
 
@@ -89,7 +91,7 @@ The **Massive Sound Embedding Benchmark (MSEB)** is a unified, multilingual benc
 
 Models with multiple ASR backends or prompting strategies appear as distinct rows:
 - `base_model` (e.g. `gemini-2.5-flash`): Direct audio input / default model architecture.
-- `base_model (asr=truth)`: Audio cascade using ground-truth reference transcripts.
+- `base_model (asr=truth)`: Oracle cascade using ground-truth reference transcripts (hidden by default; enable in Model Filters).
 - `base_model (asr=whisper)`: Audio cascade using Whisper ASR transcripts.
 - `base_model (asr=gpt-4o-transcribe)`: Audio cascade using GPT-4o transcripts.
 
