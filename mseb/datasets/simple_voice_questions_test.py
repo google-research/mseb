@@ -98,7 +98,9 @@ class SimpleVoiceQuestionsTest(absltest.TestCase):
       self.assertEqual(columns, ["waveform"])
       return shards[url.rsplit("/", 1)[-1].removesuffix(".parquet")]
 
-    lookup = svq._UttLookup(base_path="", utt_index_df=index_df, streaming=True)
+    lookup = svq._UttLookup(
+        base_path=None, utt_index_df=index_df, streaming=True
+    )
     with mock.patch.object(
         svq.pd, "read_parquet", side_effect=fake_read_parquet, autospec=True
     ) as read_parquet:
@@ -170,6 +172,16 @@ class SimpleVoiceQuestionsTest(absltest.TestCase):
       dataset.get_task_data("test_task")
     with self.assertRaisesRegex(ValueError, "base_path must be provided"):
       svq._UttLookup(base_path=None, utt_index_df=index_df, streaming=False)
+
+  def test_streaming_base_path_resolution(self):
+    with flagsaver.flagsaver(dataset_basepath="/flag/path"):
+      with mock.patch.object(svq, "DEFAULT_BASE_PATH", "/default/path"):
+        skipped = svq.SimpleVoiceQuestionsDataset(streaming=True)
+        explicit = svq.SimpleVoiceQuestionsDataset(
+            base_path="/explicit/path", streaming=True
+        )
+    self.assertIsNone(skipped.base_path)
+    self.assertEqual(explicit.base_path, "/explicit/path")
 
   def test_parquet_reading(self):
     """Verifies reading from Parquet task and audio files."""
