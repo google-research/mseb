@@ -17,6 +17,7 @@
 import functools
 from typing import Any, Iterable
 
+from mseb import flag_values
 from mseb import task as task_lib
 from mseb import types
 from mseb.datasets import simple_voice_questions as svq
@@ -97,23 +98,26 @@ class SVQSpeechTranscription(TranscriptionTask):
     return df
 
   def multimodal_inputs(self) -> Iterable[types.Sound]:
-    df = self._task_data(
-        f'utts_{self.locale}_*',
-        dtype={  # pyrefly: ignore[bad-argument-type]
-            'locale': str,
-            'utt_id': str,
-            task_lib.TRANSCRIPT_KEY.value: str,
-            transcription.CONTEXTUAL_BIAS_KEY.value: str,  # pyrefly: ignore[bad-assignment]
-        },
+    transcript_key = flag_values.value_or_default(task_lib.TRANSCRIPT_KEY)
+    contextual_bias_key = flag_values.value_or_default(
+        transcription.CONTEXTUAL_BIAS_KEY
     )
+    dtype: dict[str, Any] = {
+        'locale': str,
+        'utt_id': str,
+        transcript_key: str,
+    }
+    if contextual_bias_key:
+      dtype[contextual_bias_key] = str
+    df = self._task_data(f'utts_{self.locale}_*', dtype=dtype)
     for example in df.to_dict('records'):
       sound = self.svq_dataset.get_sound(example)
-      sound.context.text = example[task_lib.TRANSCRIPT_KEY.value]
-      if transcription.CONTEXTUAL_BIAS_KEY.value:
+      sound.context.text = example[transcript_key]
+      if contextual_bias_key:
         sound = types.SoundWithTitleAndContext(
             waveform=sound.waveform,
             context=sound.context,
-            context_text=example.get(transcription.CONTEXTUAL_BIAS_KEY.value),
+            context_text=example.get(contextual_bias_key),
         )
       yield sound
 

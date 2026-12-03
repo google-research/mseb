@@ -16,10 +16,15 @@ import json
 import os
 import pathlib
 import shutil
+from unittest import mock
 
+from absl import flags
 from absl.testing import absltest
 from absl.testing import flagsaver
 from mseb import dataset
+from mseb import task as task_lib
+from mseb import types
+from mseb.tasks import transcription
 import pytest
 
 svq = pytest.importorskip("mseb.tasks.transcriptions.speech.svq")
@@ -52,10 +57,65 @@ class SVQEnUsSpeechTranscriptionTest(absltest.TestCase):
       for line in f_in:
         record = json.loads(line)
         record["topk_salient_terms"] = ["temperature", "steel"]
+        record["custom_transcript"] = (
+            f"Custom transcript for {record['utt_id']}"
+        )
+        record["contextual_bias"] = f"Bias for {record['utt_id']}"
         f_out.write(json.dumps(record) + "\n")
     self.cache_dir = cache_dir
     self.enter_context(
         flagsaver.flagsaver((dataset._DATASET_BASEPATH, cache_dir))
+    )
+
+  def test_svq_en_us_speech_transcription_sounds_with_unparsed_flags(self):
+    task = svq.SVQEnUsSpeechTranscription()
+    # Resolve the dataset base path from `--dataset_basepath` up front so that
+    # only the task's own flag reads run unparsed.
+    _ = task.svq_dataset
+    with mock.patch.dict(flags.FLAGS.__dict__, {"__flags_parsed": False}):
+      sounds = list(task.multimodal_inputs())
+    self.assertLen(sounds, 2)
+    self.assertIs(type(sounds[0]), types.Sound)
+    self.assertEqual(
+        sounds[0].context.text, "At what temperature does steel melt?"
+    )
+
+  def test_svq_en_us_speech_transcription_sounds_with_transcript_key(self):
+    task = svq.SVQEnUsSpeechTranscription()
+    with flagsaver.flagsaver((task_lib.TRANSCRIPT_KEY, "custom_transcript")):
+      sounds = list(task.multimodal_inputs())
+    self.assertLen(sounds, 2)
+    self.assertIs(type(sounds[0]), types.Sound)
+    self.assertEqual(
+        sounds[0].context.text,
+        "Custom transcript for utt_11697423627206642872",
+    )
+    self.assertEqual(
+        sounds[1].context.text,
+        "Custom transcript for utt_15041124811443622614",
+    )
+
+  def test_svq_en_us_speech_transcription_sounds_with_contextual_bias_key(
+      self,
+  ):
+    task = svq.SVQEnUsSpeechTranscription()
+    with flagsaver.flagsaver(
+        (transcription.CONTEXTUAL_BIAS_KEY, "contextual_bias")
+    ):
+      sounds = list(task.multimodal_inputs())
+    self.assertLen(sounds, 2)
+    self.assertIs(type(sounds[0]), types.SoundWithTitleAndContext)
+    assert isinstance(sounds[0], types.SoundWithTitleAndContext)
+    self.assertEqual(
+        sounds[0].context_text, "Bias for utt_11697423627206642872"
+    )
+    self.assertEqual(
+        sounds[0].context.text, "At what temperature does steel melt?"
+    )
+    self.assertIs(type(sounds[1]), types.SoundWithTitleAndContext)
+    assert isinstance(sounds[1], types.SoundWithTitleAndContext)
+    self.assertEqual(
+        sounds[1].context_text, "Bias for utt_15041124811443622614"
     )
 
   def test_svq_en_us_speech_transcription_sounds(self):
