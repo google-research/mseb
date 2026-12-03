@@ -758,6 +758,13 @@ BASE_MODEL_METADATA: Dict[str, Dict[str, object]] = {
         "architecture": "GPT-4o ASR Model",
         "params": "—",
     },
+    "gpt-transcribe": {
+        "org": "OpenAI",
+        "model_type": "ASR",
+        "open_weights": False,
+        "architecture": "GPT ASR Model",
+        "params": "—",
+    },
     "hubert-large-ls960-ft": {
         "org": "Meta",
         "model_type": "Embedding",
