@@ -92,11 +92,13 @@ class _UttLookup:
 
   def __init__(
       self,
-      base_path: str,
+      base_path: str | None,
       utt_index_df: pd.DataFrame,
       streaming: bool = False,
       repo_id: str = "google/svq",
   ):
+    if not streaming and base_path is None:
+      raise ValueError("base_path must be provided when streaming=False.")
     self.base_path = base_path
     self.streaming = streaming
     self.repo_id = repo_id
@@ -126,6 +128,7 @@ class _UttLookup:
       )
 
     if path not in self.readers:
+      assert self.base_path is not None
       parquet_path = os.path.join(self.base_path, f"{path}.parquet")
       array_record_path = os.path.join(self.base_path, f"{path}.array_record")
 
@@ -296,17 +299,22 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
     """Initializes the SimpleVoiceQuestionsDataset.
 
     Args:
-      base_path: The root directory containing the SVQ dataset files. If None,
-        falls back to `--dataset_basepath`, then a built-in default if one is
-        configured.
+      base_path: The root directory containing the SVQ dataset files. When
+        `streaming=False`, if None, falls back to `--dataset_basepath`, then a
+        built-in default if one is configured. When `streaming=True`, fallback
+        resolution is skipped and `base_path` is only needed for local task or
+        corpus reads.
       split: Dataset split to load.
       streaming: Whether to stream data from Hugging Face.
       repo_id: Hugging Face repository ID.
     """
     super().__init__(base_path=base_path, split=split)
-    self.base_path = dataset.get_base_path(
-        self.base_path, default_basepath=DEFAULT_BASE_PATH
-    )
+    if not streaming:
+      # Streaming reads directly from Hugging Face, so a local base path is
+      # only required otherwise.
+      self.base_path = dataset.get_base_path(
+          self.base_path, default_basepath=DEFAULT_BASE_PATH
+      )
     self.streaming = streaming
     self.repo_id = repo_id
     self._init_lock = threading.Lock()
@@ -340,7 +348,6 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
   def _utt_lookup(self) -> _UttLookup:
     with self._init_lock:
       if self._utt_lookup_instance is None:
-        assert self.base_path is not None
         self._utt_lookup_instance = _UttLookup(
             self.base_path,
             self._get_or_load_index_locked(),
@@ -493,9 +500,12 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
       The path to the task file.
 
     Raises:
+      ValueError: If `self.base_path` is None.
       FileNotFoundError: If the task file does not exist.
     """
-    full_path_prefix = os.path.join(self.base_path, task_name)  # pyrefly: ignore[no-matching-overload]
+    if self.base_path is None:
+      raise ValueError("base_path must be provided to read local task files.")
+    full_path_prefix = os.path.join(self.base_path, task_name)
     target_dir = os.path.dirname(full_path_prefix)
     file_pattern = os.path.basename(task_name)
     base_target = epath.Path(target_dir)

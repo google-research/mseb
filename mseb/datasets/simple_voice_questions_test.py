@@ -119,6 +119,58 @@ class SimpleVoiceQuestionsTest(absltest.TestCase):
       with self.assertRaisesRegex(ValueError, "Unexpected waveform"):
         lookup("bad0")
 
+  def test_streaming_does_not_require_base_path(self):
+    with flagsaver.flagsaver(dataset_basepath=None):
+      with mock.patch.object(svq, "DEFAULT_BASE_PATH", None):
+        with self.assertRaisesRegex(ValueError, "basepath must be provided"):
+          svq.SimpleVoiceQuestionsDataset()
+        dataset = svq.SimpleVoiceQuestionsDataset(streaming=True)
+    self.assertTrue(dataset.streaming)
+    self.assertIsNone(dataset.base_path)
+
+    testdata_path = os.path.join(
+        pathlib.Path(os.path.abspath(__file__)).parent.parent, "testdata"
+    )
+    with open(os.path.join(testdata_path, "roses-are.wav"), "rb") as f_wav:
+      real_wav = f_wav.read()
+
+    index_df = pd.DataFrame({
+        "utt_id": ["utt_stream_1"],
+        "index": ["utts_en_us_clean:0"],
+        "locale": ["en_us"],
+        "speaker_id": ["speaker_s1"],
+        "speaker_age": [30],
+        "gender": ["Female"],
+        "text": ["hello streaming"],
+    })
+    audio_df = pd.DataFrame({"waveform": [{"bytes": real_wav}]})
+
+    with (
+        mock.patch.object(
+            pd, "read_json", return_value=index_df
+        ) as mock_read_json,
+        mock.patch.object(
+            pd, "read_parquet", return_value=audio_df
+        ) as mock_read_parquet,
+    ):
+      sound = dataset.get_sound({"utt_id": "utt_stream_1"})
+
+    mock_read_json.assert_called_once_with(
+        "https://huggingface.co/datasets/google/svq/resolve/main/utt_index.jsonl",
+        lines=True,
+    )
+    mock_read_parquet.assert_called_once_with(
+        "https://huggingface.co/datasets/google/svq/resolve/main/utts_en_us_clean.parquet",
+        columns=["waveform"],
+    )
+    self.assertEqual(sound.context.id, "utt_stream_1")
+    self.assertNotEmpty(sound.waveform)
+
+    with self.assertRaisesRegex(ValueError, "base_path must be provided"):
+      dataset.get_task_data("test_task")
+    with self.assertRaisesRegex(ValueError, "base_path must be provided"):
+      svq._UttLookup(base_path=None, utt_index_df=index_df, streaming=False)
+
   def test_parquet_reading(self):
     """Verifies reading from Parquet task and audio files."""
     testdata_path = os.path.join(
