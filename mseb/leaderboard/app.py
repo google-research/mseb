@@ -39,6 +39,7 @@ from src.config import ORDERED_TASK_KEYS
 from src.config import ORGANIZATIONS_ORDER
 from src.config import resolve_results_dir
 from src.config import SPEAKING_STYLE_OPTIONS
+from src.config import TASK_VISIBILITY_OPTIONS
 from src.data.aggregator import build_leaderboard_tables
 from src.data.aggregator import compute_filtered_views
 from src.ui.components import render_brand_html
@@ -113,6 +114,11 @@ def _discover_filter_choices(data) -> dict[str, list[Any]]:
       "domains": _ordered_options(seen_domains, DOMAIN_OPTIONS),
       "styles": list(SPEAKING_STYLE_OPTIONS),
       "durations": list(DURATION_TYPE_OPTIONS),
+      "visibilities": (
+          list(TASK_VISIBILITY_OPTIONS)
+          if any(r.is_internal for r in data.records)
+          else []
+      ),
   }
 
 
@@ -131,13 +137,19 @@ def _filters_toggle_label(
   )
 
 
-def create_app(results_dir: Optional[str] = None) -> gr.Blocks:
+def create_app(
+    results_dir: Optional[str] = None,
+    internal_result_prefix: Optional[str] = None,
+) -> gr.Blocks:
   """Constructs and returns the full MSEB Gradio Leaderboard Blocks app."""
   logger.info("Initializing MSEB Leaderboard dataset and models...")
   resolved_results_dir = resolve_results_dir(results_dir)
   logger.info("Loading evaluation records from: %s", resolved_results_dir)
 
-  data = build_leaderboard_tables(results_dir=resolved_results_dir)
+  data = build_leaderboard_tables(
+      results_dir=resolved_results_dir,
+      internal_result_prefix=internal_result_prefix,
+  )
   logger.info(
       "Loaded %d model configurations across %d tasks.",
       len(data.models),
@@ -338,6 +350,23 @@ def create_app(results_dir: Optional[str] = None) -> gr.Blocks:
         with gr.Column(elem_classes=["mseb-filter-group"]):
           gr.HTML('<div class="mseb-filter-group-title">Task Filters</div>')
 
+          # Visibility (shown when internal records are present)
+          with gr.Column(
+              visible=bool(choices["visibilities"]),
+              elem_classes=["mseb-subfilter-card"],
+          ):
+            with gr.Row(elem_classes=["mseb-subfilter-header"]):
+              gr.HTML('<span class="mseb-subfilter-label">Visibility</span>')
+              clear_visibility_btn = gr.Button(
+                  "Clear", size="sm", scale=0, elem_classes=["mseb-compact-btn"]
+              )
+            f_visibility = gr.CheckboxGroup(
+                choices=choices["visibilities"],
+                value=[],
+                show_label=False,
+                elem_classes=["mseb-pill-group"],
+                interactive=True,
+            )
           # Language Groups (First)
           with gr.Column(elem_classes=["mseb-subfilter-card"]):
             with gr.Row(elem_classes=["mseb-subfilter-header"]):
@@ -488,6 +517,7 @@ def create_app(results_dir: Optional[str] = None) -> gr.Blocks:
         f_domains,
         f_styles,
         f_durations,
+        f_visibility,
     ]
     sync_inputs = [
         *filter_controls,
@@ -540,6 +570,7 @@ def create_app(results_dir: Optional[str] = None) -> gr.Blocks:
         domains: List[str],
         styles: List[str],
         durations: List[str],
+        visibilities: List[str],
         is_sidebar_open: bool,
         ov_search: str,
         ov_cols: Optional[List[str]],
@@ -558,6 +589,7 @@ def create_app(results_dir: Optional[str] = None) -> gr.Blocks:
           selected_domains=domains,
           selected_styles=styles,
           selected_durations=durations,
+          selected_visibilities=visibilities,
       )
       kpis = views["kpis"]
       cnt = kpis["active_filter_count"]
@@ -651,6 +683,7 @@ def create_app(results_dir: Optional[str] = None) -> gr.Blocks:
         [],
         [],
         [],
+        [],
     )
 
     def _reset_all(*rest_args: Any) -> Tuple[Any, ...]:
@@ -704,6 +737,11 @@ def create_app(results_dir: Optional[str] = None) -> gr.Blocks:
         fn=_make_clear_handler((7, 8)),
         inputs=sync_inputs,
         outputs=[f_styles, f_durations, *sync_outputs],
+    )
+    clear_visibility_btn.click(
+        fn=_make_clear_handler((9,)),
+        inputs=sync_inputs,
+        outputs=[f_visibility, *sync_outputs],
     )
 
   return app_demo

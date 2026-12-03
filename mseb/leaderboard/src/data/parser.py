@@ -24,6 +24,7 @@ and load the entire evaluation corpus into memory.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import dataclasses
 import json
 import logging
 import os
@@ -31,6 +32,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.config import CLUSTERING_TARGETS
 from src.config import normalize_lang_code
+from src.config import resolve_internal_result_prefix
 from src.config import resolve_results_dir
 from src.config import RESOURCE_METRIC_KEYS
 from src.config import TASK_PRIMARY_METRICS
@@ -218,7 +220,10 @@ def _resolve_model_metadata(
   return {}
 
 
-def discover_models(results_dir: Optional[str] = None) -> List[ModelEntry]:
+def discover_models(
+    results_dir: Optional[str] = None,
+    internal_result_prefix: Optional[str] = None,
+) -> List[ModelEntry]:
   """Recursively crawls results_dir to discover all model evaluation configurations.
 
   Identifies top-level model folders and nested subconfiguration folders
@@ -226,6 +231,8 @@ def discover_models(results_dir: Optional[str] = None) -> List[ModelEntry]:
 
   Args:
       results_dir: Path to root evaluation results directory.
+      internal_result_prefix: Optional subdirectory prefix under results_dir
+        whose model folders overlay canonical entries and mark internal tasks.
 
   Returns:
       Sorted list of ModelEntry objects for each valid evaluation configuration.
@@ -243,6 +250,12 @@ def discover_models(results_dir: Optional[str] = None) -> List[ModelEntry]:
     return []
 
   abs_results_dir = os.path.abspath(resolved_path)
+  resolved_internal_prefix = resolve_internal_result_prefix(
+      internal_result_prefix
+  )
+  internal_prefix_parts = (
+      resolved_internal_prefix.split("/") if resolved_internal_prefix else []
+  )
   metadata_cache: Dict[str, Dict[str, Any]] = {}
   discovered_dirs: List[Tuple[bool, str, str, List[str], List[str]]] = []
 
@@ -267,19 +280,29 @@ def discover_models(results_dir: Optional[str] = None) -> List[ModelEntry]:
       if not parts:
         continue
 
-      is_google_overlay = False
+      is_internal_overlay = False
+      if (
+          internal_prefix_parts
+          and parts[: len(internal_prefix_parts)] == internal_prefix_parts
+      ):
+        is_internal_overlay = True
+        parts = parts[len(internal_prefix_parts) :]
+        if not parts:
+          continue
 
       discovered_dirs.append(
-          (is_google_overlay, "/".join(parts), root, parts, jsonl_files)
+          (is_internal_overlay, "/".join(parts), root, parts, jsonl_files)
       )
   except OSError as e:
     logger.error("Filesystem traversal error in %s: %s", abs_results_dir, e)
 
+  # Process canonical folders before internal overlay subfolders so model.json
+  # metadata and dir_path prefer the canonical model directory when both exist.
   discovered_dirs.sort(key=lambda item: (item[0], item[1].lower()))
 
   entries_by_id: Dict[str, ModelEntry] = {}
   for (
-      is_google_overlay,
+      is_internal_overlay,
       logical_rel_path,
       root,
       parts,
@@ -300,6 +323,13 @@ def discover_models(results_dir: Optional[str] = None) -> List[ModelEntry]:
     sub_config = "/".join(parts[1:]) if len(parts) > 1 else None
 
     meta = dict(_resolve_model_metadata(root, abs_results_dir, metadata_cache))
+    if is_internal_overlay:
+      canonical_dir = os.path.join(abs_results_dir, *parts)
+      canonical_meta = _resolve_model_metadata(
+          canonical_dir, abs_results_dir, metadata_cache
+      )
+      if canonical_meta:
+        meta = {**canonical_meta, **meta}
     raw_name = str(meta.get("name") or "").strip()
     raw_url = str(meta.get("url") or "").strip()
     base_name = str(raw_name or top_model)
@@ -733,16 +763,33 @@ def parse_jsonl_file(
 
 def load_all_evaluation_data(
     results_dir: Optional[str] = None,
+    internal_result_prefix: Optional[str] = None,
 ) -> List[EvaluationRecord]:
   """Discovers all models and parses all JSONL evaluation files across results_dir.
 
   Args:
       results_dir: Path to directory containing jsonl results files.
+      internal_result_prefix: Optional subdirectory prefix under results_dir
+        whose records are marked with is_internal=True.
 
   Returns:
       List of all parsed EvaluationRecord instances.
   """
-  models = discover_models(results_dir)
+  resolved_dir = resolve_results_dir(results_dir)
+  resolved_internal_prefix = resolve_internal_result_prefix(
+      internal_result_prefix
+  )
+  internal_dir_prefix: Optional[str] = None
+  if resolved_internal_prefix:
+    internal_dir_prefix = (
+        os.path.join(
+            os.path.abspath(resolved_dir), *resolved_internal_prefix.split("/")
+        )
+        + os.sep
+    )
+  models = discover_models(
+      resolved_dir, internal_result_prefix=internal_result_prefix
+  )
   all_records: List[EvaluationRecord] = []
 
   for model in models:
@@ -751,6 +798,10 @@ def load_all_evaluation_data(
     ]
     for file_path in file_paths:
       records = parse_jsonl_file(file_path, model)
+      if internal_dir_prefix and os.path.abspath(file_path).startswith(
+          internal_dir_prefix
+      ):
+        records = [dataclasses.replace(r, is_internal=True) for r in records]
       all_records.extend(records)
 
   logger.info(

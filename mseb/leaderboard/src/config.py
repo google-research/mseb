@@ -507,6 +507,28 @@ def resolve_results_dir(custom_path: Optional[str] = None) -> str:
   return results_dir
 
 
+def resolve_internal_result_prefix(
+    custom_prefix: Optional[str] = None,
+) -> Optional[str]:
+  """Returns the normalized subdirectory prefix for internal results."""
+  raw_prefix = custom_prefix
+  if raw_prefix is None:
+    raw_prefix = os.environ.get("MSEB_INTERNAL_RESULT_PREFIX")
+  if raw_prefix is None:
+    return None
+
+  parts = [
+      p
+      for p in raw_prefix.replace("\\", "/").strip().split("/")
+      if p and p != "."
+  ]
+  if ".." in parts:
+    raise ValueError(
+        f"internal_result_prefix cannot contain '..': {custom_prefix!r}"
+    )
+  return "/".join(parts) or None
+
+
 # ---------------------------------------------------------------------------
 # Multilingual Language, Organization, Domain & Speech-Type Taxonomies
 # ---------------------------------------------------------------------------
@@ -901,6 +923,7 @@ DOMAIN_OPTIONS: List[str] = [
 
 SPEAKING_STYLE_OPTIONS: List[str] = ["Dictation", "Spontaneous"]
 DURATION_TYPE_OPTIONS: List[str] = ["Short", "Long"]
+TASK_VISIBILITY_OPTIONS: List[str] = ["Public", "Internal"]
 
 
 def classify_task_facets(
