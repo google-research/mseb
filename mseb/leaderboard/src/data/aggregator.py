@@ -34,6 +34,7 @@ from src.config import get_language_group
 from src.config import get_model_facet_info
 from src.config import get_source_file_url
 from src.config import LANGUAGE_NAMES
+from src.config import MetricDirection
 from src.config import MSEB_TASKS
 from src.config import NON_DATASET_COLS
 from src.config import normalize_lang_code
@@ -63,6 +64,81 @@ def format_score_for_task_table(val: Optional[float]) -> float:
   if math.isnan(f_val):
     return np.nan
   return round(f_val * 100.0, 2)
+
+
+def _coerce_float_or_default(val: Any, default: float) -> float:
+  """Returns a finite float parsed from val, or default when missing/invalid."""
+  if pd.isna(val):
+    return default
+  try:
+    f_val = float(val)
+  except (ValueError, TypeError):
+    return default
+  return f_val if math.isfinite(f_val) else default
+
+
+def _is_lower_is_better_task(task_key: str) -> bool:
+  """Returns True when a canonical task's primary metric is lower-is-better."""
+  spec = MSEB_TASKS.get(task_key.lower().strip())
+  return bool(spec and spec.metric_direction == MetricDirection.LOWER_IS_BETTER)
+
+
+def _missing_score_default(task_key: str) -> float:
+  """Returns the missing raw percentage default (0.0 or 100.0).
+
+  Assumes 0-100 percentage-scaled MSEB_TASKS metrics (currently all active
+  tasks use percentage units, with transcription WER% as lower-is-better).
+
+  Args:
+    task_key: Canonical or raw MSEB task key.
+
+  Returns:
+    100.0 for lower-is-better tasks and 0.0 for higher-is-better tasks.
+  """
+  return 100.0 if _is_lower_is_better_task(task_key) else 0.0
+
+
+def _score_to_higher_is_better(score: float, task_key: str) -> float:
+  """Normalizes a 0-100 percentage task score so higher is better (>= 0.0)."""
+  if _is_lower_is_better_task(task_key):
+    return max(0.0, 100.0 - score)
+  return score
+
+
+def _compute_row_overall_average(row: Any, task_columns: List[str]) -> float:
+  """Computes macro Average across the specified task columns for one row."""
+  if not task_columns:
+    return np.nan
+  norm_scores: List[float] = []
+  for col in task_columns:
+    raw_val = _coerce_float_or_default(
+        row.get(col), _missing_score_default(col)
+    )
+    norm_scores.append(_score_to_higher_is_better(raw_val, col))
+  return round(float(np.mean(norm_scores)), 2)
+
+
+def _compute_task_average_value(
+    raw_scores: List[float], task_key: str
+) -> float:
+  """Computes Task Average from per-dataset percentage scores.
+
+  Inverts lower-is-better percentage scores (e.g., transcription WER%) via
+  max(0.0, 100.0 - avg_val) so Task Average consistently ranks higher-is-better.
+
+  Args:
+    raw_scores: Per-dataset percentage scores for a single model.
+    task_key: Canonical MSEB task key.
+
+  Returns:
+    Rounded summary Task Average score, or NaN if raw_scores is empty.
+  """
+  if not raw_scores:
+    return np.nan
+  avg_val = float(np.mean(raw_scores))
+  if _is_lower_is_better_task(task_key):
+    return round(max(0.0, 100.0 - avg_val), 2)
+  return round(avg_val, 2)
 
 
 def _get_base_model_name(entry: ModelEntry) -> str:
@@ -202,29 +278,12 @@ def build_overall_dataframe(
       else:
         row[col_name] = np.nan
 
-    # SVQ Macro-average across all active tasks, treating missing tasks as 0.0
-    task_norm_scores: List[float] = []
-    for t in ACTIVE_TASK_KEYS:
-      col_name = t.capitalize()
-      disp_val = row.get(col_name)
-      if pd.notna(disp_val):
-        try:
-          f_val = float(disp_val)
-          if t == "transcription":
-            # TODO(mseb-dev): Clamp with max(0.0, 100.0 - f_val) to match
-            # normalize_metric_for_svq so WER > 100% does not score below
-            # missing tasks (0.0).
-            norm_val = 100.0 - f_val
-          else:
-            norm_val = f_val
-          task_norm_scores.append(norm_val)
-        except (ValueError, TypeError):
-          task_norm_scores.append(0.0)
-      else:
-        task_norm_scores.append(0.0)
-
-    if task_norm_scores:
-      row["Average ⬆️"] = round(float(np.mean(task_norm_scores)), 2)
+    # SVQ Macro-average across active tasks: missing higher-is-better tasks
+    # default to 0.0 and missing lower-is-better tasks default to 100.0 (both
+    # 0.0 once normalized).
+    active_task_cols = [t.capitalize() for t in ACTIVE_TASK_KEYS]
+    if active_task_cols:
+      row["Average ⬆️"] = _compute_row_overall_average(row, active_task_cols)
     else:
       row["Average ⬆️"] = 0.0
 
@@ -332,6 +391,7 @@ def build_task_dataframe(
         "url": entry.url,
     }
     dataset_vals: List[float] = []
+    missing_default = _missing_score_default(t_clean)
 
     for ds in all_datasets:
       src_f = dataset_source_files.get(mid, {}).get(ds)
@@ -343,20 +403,13 @@ def build_task_dataframe(
         mean_s = sum(scores) / len(scores)
         disp_s = format_score_for_task_table(mean_s)
         row[ds] = disp_s
-        dataset_vals.append(disp_s)
+        dataset_vals.append(_coerce_float_or_default(disp_s, missing_default))
       else:
         row[ds] = np.nan
-        # TODO(mseb-dev): Normalize/invert lower-is-better tasks (e.g.,
-        # transcription WER -> max(0.0, 100.0 - val)) before imputing 0.0 for
-        # missing datasets; otherwise missing entries get 0% WER (100.0 score).
-        dataset_vals.append(0.0)
+        dataset_vals.append(missing_default)
 
     if dataset_vals:
-      avg_val = float(np.mean(dataset_vals))
-      if t_clean == "transcription":
-        row["Task Average"] = round(100.0 - avg_val, 2)
-      else:
-        row["Task Average"] = round(avg_val, 2)
+      row["Task Average"] = _compute_task_average_value(dataset_vals, t_clean)
     else:
       row["Task Average"] = 0.0
 
@@ -375,15 +428,10 @@ def build_task_dataframe(
     )
     df = df[[c for c in ordered_cols if c in df.columns]]
     if "Task Average" in df.columns:
-      spec = MSEB_TASKS.get(t_clean)
-      if t_clean == "transcription":
-        is_lib = False  # Transcription value is 100-val.
-      elif spec:
-        is_lib = spec.metric_direction.name == "LOWER_IS_BETTER"
-      else:
-        is_lib = False
       df = df.sort_values(
-          by=["Task Average"], ascending=is_lib, na_position="last"
+          by=["Task Average"],
+          ascending=False,  # Task Average is always higher-is-better.
+          na_position="last",
       ).reset_index(drop=True)
   return df
 
@@ -655,31 +703,10 @@ def compute_dynamic_overall_average(
         if c in df_copy.columns and c in task_keys
     ]
 
-  averages: List[float] = []
-  for _, row in df_copy.iterrows():
-    row_scores: List[float] = []
-    for col in active_tasks:
-      val = row[col]
-      if pd.notna(val):
-        try:
-          f_val = float(val)
-          t_key = col.lower().strip()
-          if t_key == "transcription":
-            # TODO(mseb-dev): Clamp with max(0.0, 100.0 - f_val) (see
-            # build_overall_dataframe).
-            norm_val = 100.0 - f_val
-          else:
-            norm_val = f_val
-          row_scores.append(norm_val)
-        except (ValueError, TypeError):
-          row_scores.append(0.0)
-      else:
-        row_scores.append(0.0)
-
-    if active_tasks:
-      averages.append(round(float(np.mean(row_scores)), 2))
-    else:
-      averages.append(np.nan)
+  averages = [
+      _compute_row_overall_average(row, active_tasks)
+      for _, row in df_copy.iterrows()
+  ]
 
   df_copy["Average ⬆️"] = averages
 
@@ -733,47 +760,26 @@ def compute_dynamic_task_average(
         if c in df_copy.columns and c in all_dataset_cols
     ]
 
+  t_clean = task_key.lower().strip()
+  missing_default = _missing_score_default(t_clean)
   averages: List[float] = []
-  for _, row in df_copy.iterrows():
-    row_scores: List[float] = []
-    for col in active_datasets:
-      val = row[col]
-      if pd.notna(val):
-        try:
-          f_val = float(val)
-          row_scores.append(f_val)
-        except (ValueError, TypeError):
-          row_scores.append(0.0)
-      else:
-        # TODO(mseb-dev): Normalize/invert lower-is-better tasks before
-        # imputing 0.0 for missing datasets (see build_task_dataframe).
-        row_scores.append(0.0)
-
-    if active_datasets:
-      avg_val = float(np.mean(row_scores))
-      t_clean = task_key.lower().strip()
-      if t_clean == "transcription":
-        averages.append(round(100.0 - avg_val, 2))
-      else:
-        averages.append(round(avg_val, 2))
-    else:
-      averages.append(np.nan)
+  if not active_datasets:
+    averages = [np.nan] * len(df_copy)
+  else:
+    for _, row in df_copy.iterrows():
+      row_scores = [
+          _coerce_float_or_default(row[col], missing_default)
+          for col in active_datasets
+      ]
+      averages.append(_compute_task_average_value(row_scores, t_clean))
 
   df_copy["Task Average"] = averages
 
   # Sort appropriately by Task Average
   if "Task Average" in df_copy.columns:
-    t_clean = task_key.lower().strip()
-    spec = MSEB_TASKS.get(t_clean)
-    if t_clean == "transcription":
-      is_lib = False  # Transcription value is 100-val.
-    elif spec:
-      is_lib = spec.metric_direction.name == "LOWER_IS_BETTER"
-    else:
-      is_lib = False
     df_copy = df_copy.sort_values(
         by=["Task Average"],
-        ascending=is_lib,
+        ascending=False,  # Task Average is always higher-is-better.
         na_position="last",
     ).reset_index(drop=True)
 
