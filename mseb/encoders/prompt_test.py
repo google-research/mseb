@@ -172,6 +172,24 @@ class PromptTest(absltest.TestCase):
     self.assertEqual(
         prompt.ProcessResponse(
             json.dumps({
+                "rationale": "Paris is the capital of France.",
+                "answer": "Paris",
+            })
+        ),
+        "Paris",
+    )
+    self.assertEqual(
+        prompt.ProcessResponse(
+            json.dumps({
+                "rationale": "The context does not name the capital.",
+                "answer": self.NO_ANSWER_STR,
+            })
+        ),
+        self.NO_ANSWER_STR,
+    )
+    self.assertEqual(
+        prompt.ProcessResponse(
+            json.dumps({
                 "answer": "Paris",
             })
         ),
@@ -192,6 +210,37 @@ class PromptTest(absltest.TestCase):
     self.assertEqual(
         prompt.ProcessResponse(self.NO_RESPONSE_STR),
         self.NO_RESPONSE_STR,
+    )
+
+  def test_reasoning_prompt_template_formatting(self):
+    prompt = prompt_lib.ReasoningPrompt()
+    template = prompt.GetPromptTemplate()
+    self.assertNotIn("{no_answer}", template)
+    rendered = template.format(
+        text="What is the capital?",
+        title="France {1}",
+        context='Paris is the "capital" of France.',
+    )
+    self.assertIn(
+        '{"rationale": "<explanation>", "answer": "<exact answer or '
+        f'{self.NO_ANSWER_STR}>"}}',
+        rendered,
+    )
+    self.assertIn(
+        'starting directly with {"rationale": " and ending with }.',
+        rendered,
+    )
+    self.assertIn(
+        r'(escape any internal double quotes as \")',
+        rendered,
+    )
+    self.assertNotIn("{{", rendered)
+    self.assertNotIn("}}", rendered)
+    self.assertEndsWith(
+        rendered,
+        "Question: What is the capital?\n"
+        "Title: France {1}\n"
+        'Context: Paris is the "capital" of France.\n',
     )
 
   def test_retrieval_prompt(self):

@@ -116,28 +116,28 @@ class ReasoningPrompt(Prompt):
 **Goal:** Determine if a question can be answered using the provided context and title, and if so, extract the **exact** answer verbatim from the text.
 
 **Input:** You will receive a question, title and context each in a new line.
- * "question": The question being asked (string).
- * "title": The title of the document the context is from (string).
- * "context": A text passage which can either be a wiki page or a wiki paragraph that may or may not contain the answer.
+ * Question: The question being asked (string or attached audio).
+ * Title: The title of the document the context is from.
+ * Context: A text passage which can either be a wiki page or a wiki paragraph that may or may not contain the answer.
 
-**Output:** You will produce a single JSON object as a plain text string (no markup). The structure depends on answerability:
-
-If the question IS answerable:
- * "rationale": (string) A concise explanation of why the provided answer is correct.  Be specific, referencing sentences or phrases.
- * "answer": (string) The answer to the question, copied  **exactly** from the title or context. Do not paraphrase or summarize. Prefer concise answers (shortest possible while complete).
-If the question IS NOT answerable:
- * "{no_answer}": (string) A clear and concise explanation of why the question cannot be answered. Specify what information is missing.
+**Output:** You will always produce a single valid JSON object with the following two double-quoted string keys and values in order, as a plain text string (no markup):
+{{{{"rationale": "<explanation>", "answer": "<exact answer or {no_answer}>"}}}}
+ * "rationale": (string) Concisely explain either why the answer is supported by specific sentences or phrases in the title or context, or why the question cannot be answered and what information is missing.
+ * "answer": (string) If the question IS answerable, the answer copied **exactly** from the title or context (do not paraphrase or summarize; prefer concise answers, shortest possible while complete). If the question IS NOT answerable, output exactly "{no_answer}".
 
 **Important Considerations:**
 * **Code change:**  The question may be in a language differ from context and title.  In that case, answer the question with the same language as context and title.
 * **Exact Matches:**  Prioritize using the exact words within the provided text. Do not rephrase or summarize. Do not translate to English.
-* **Specificity:** Be as specific as possible in your rationale and no_answer explanations.
+* **Specificity:** Be as specific as possible in your rationale.
 * **Title and Context:** Consider both.
 * **Direct Answers:** Only use the text from title or context. Do not infer or conclude.
-* **Ambiguity:** If a question could have multiple different answers based on the context, the answer should be considered "{no_answer}" as the context is not specific enough. If multiple answers are equally supported and equally correct, select '{no_answer}'.
-* **Plain Text JSON Output:** The output must be a valid JSON string, but it must be a plain text string – no markup of any kind.
+* **Ambiguity:** If a question could have multiple different answers based on the context, the answer should be considered "{no_answer}" as the context is not specific enough. If multiple answers are equally supported and equally correct, select "{no_answer}".
+* **No Other Output:** Output only the raw JSON object, starting directly with {{{{"rationale": " and ending with }}}}. Do not include any preamble, transcript, or explanation outside the JSON object.
+* **Plain Text JSON Output:** The output must be valid JSON with double quotes around every key and string value (escape any internal double quotes as \\"), as plain text with no markdown or code fences.
 
-{{{{"question": {{text}}, "title": {{title}}, "context": {{context}}}}}}
+Question: {{text}}
+Title: {{title}}
+Context: {{context}}
 """
 
   def __init__(self, prompt_template: str = PROMPT_TEMPLATE):
