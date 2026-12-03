@@ -54,9 +54,19 @@ class SVQSpeechTranscription(TranscriptionTask):
   locale: str | None = None
   size: str | None = None
 
+  def __init__(self, base_path: str | None = None):
+    """Initializes the task.
+
+    Args:
+      base_path: Local SVQ dataset directory. Defaults to `--dataset_basepath`,
+        then the built-in default.
+    """
+    super().__init__()
+    self._base_path = base_path
+
   @functools.cached_property
   def svq_dataset(self) -> svq.SimpleVoiceQuestionsDataset:
-    return svq.SimpleVoiceQuestionsDataset()
+    return svq.SimpleVoiceQuestionsDataset(base_path=self._base_path)
 
   @property
   def sub_tasks(self) -> list[str]:

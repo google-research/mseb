@@ -53,6 +53,7 @@ class SVQEnUsSpeechTranscriptionTest(absltest.TestCase):
         record = json.loads(line)
         record["topk_salient_terms"] = ["temperature", "steel"]
         f_out.write(json.dumps(record) + "\n")
+    self.cache_dir = cache_dir
     self.enter_context(
         flagsaver.flagsaver((dataset._DATASET_BASEPATH, cache_dir))
     )
@@ -89,6 +90,20 @@ class SVQEnUsSpeechTranscriptionTest(absltest.TestCase):
     task = svq.SVQEnUsSpeechTranscription()
     transform = task.multimodal_inputs_beam()
     self.assertIsNotNone(transform)
+
+  def test_svq_en_us_speech_transcription_explicit_base_path(self):
+    with flagsaver.flagsaver((dataset._DATASET_BASEPATH, "/nonexistent")):
+      task = svq.SVQEnUsSpeechTranscription(base_path=self.cache_dir)
+      sounds = list(task.multimodal_inputs())
+      examples = list(task.examples("speech_transcription"))
+    self.assertEqual(task.svq_dataset.base_path, self.cache_dir)
+    self.assertLen(sounds, 2)
+    self.assertEqual(sounds[0].context.id, "utt_11697423627206642872")
+    self.assertEqual(sounds[1].context.id, "utt_15041124811443622614")
+    self.assertLen(examples, 2)
+    self.assertEqual(examples[0].sound_id, "utt_11697423627206642872")
+    self.assertEqual(examples[0].text, "At what temperature does steel melt?")
+    self.assertEqual(examples[1].sound_id, "utt_15041124811443622614")
 
 
 class DynamicClassGenerationTest(absltest.TestCase):
