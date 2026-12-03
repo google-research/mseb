@@ -595,10 +595,11 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
     Returns:
       A Beam PTransform yielding task records with `"sound"` populated.
     """
+    task_path = self._get_task_path(task_name)
     return ReadTaskData(
         self.base_path,  # pyrefly: ignore[bad-argument-type]
         None,
-        self._get_task_path(task_name),
+        task_path,
         columns=columns,
     )
 
