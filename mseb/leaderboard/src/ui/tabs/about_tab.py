@@ -82,8 +82,8 @@ The **Massive Sound Embedding Benchmark (MSEB)** evaluates speech, audio, and mu
    - For lower-is-better error metrics (WER, SER), scores are inverted: `max(0, 100 − WER%)`.
    - For distance metrics (CED, FAD), scores are mapped smoothly: `100 / (1 + distance)`.
 2. **Task & Overall Averaging:**
-   - For each model and task, the mean of evaluated dataset scores is computed across the active scope.
-   - The **Average ⬆️** score is computed across active tasks in scope (treating unevaluated tasks as `0.0`), and updates dynamically as you toggle Model and Task filters.
+   - For each model and task, the Overall category column shows the mean of evaluated dataset scores across the active scope (raw `WER%` for Transcription). Each task tab's **Task Average** averages across all active datasets in that tab (treating missing datasets as `0.0` for higher-is-better tasks and `100.0` for lower-is-better tasks such as Transcription WER, then inverting lower-is-better Task Averages via `max(0, 100 − avg_WER%)`).
+   - The **Average ⬆️** score is computed across active tasks in scope (treating missing higher-is-better tasks as `0.0` and missing lower-is-better tasks as `100.0` -> `0.0` normalized), and updates dynamically as you toggle Model and Task filters.
 
 ---
 

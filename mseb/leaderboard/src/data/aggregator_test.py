@@ -699,6 +699,197 @@ class AggregatorTest(absltest.TestCase):
     for p in csv_paths:
       self.assertTrue(os.path.exists(p))
 
+  def test_missing_subtask_defaults_higher_and_lower_is_better(self):
+    recs = [
+        _sample_record(
+            "cls-full",
+            "cls-full",
+            None,
+            "classification",
+            "BirdsetHSNClassification",
+            ["en-US"],
+            0.80,
+            fine_type="Classification",
+        ),
+        _sample_record(
+            "cls-full",
+            "cls-full",
+            None,
+            "classification",
+            "BirdsetNBPClassification",
+            ["en-US"],
+            0.60,
+            fine_type="Classification",
+        ),
+        _sample_record(
+            "cls-partial",
+            "cls-partial",
+            None,
+            "classification",
+            "BirdsetHSNClassification",
+            ["en-US"],
+            0.80,
+            fine_type="Classification",
+        ),
+        _sample_record(
+            "asr-full",
+            "asr-full",
+            None,
+            "transcription",
+            "FleursEnUsSpeechTranscription",
+            ["en-US"],
+            0.10,
+        ),
+        _sample_record(
+            "asr-full",
+            "asr-full",
+            None,
+            "transcription",
+            "LibriSpeechTestCleanSpeechTranscription",
+            ["en-US"],
+            0.10,
+        ),
+        _sample_record(
+            "asr-partial",
+            "asr-partial",
+            None,
+            "transcription",
+            "FleursEnUsSpeechTranscription",
+            ["en-US"],
+            0.10,
+        ),
+    ]
+    cls_df = aggregator.build_task_dataframe(recs, "classification")
+    cls_avgs = dict(zip(cls_df["entry_id"], cls_df["Task Average"]))
+    self.assertAlmostEqual(cls_avgs["cls-full"], 70.0, places=2)
+    self.assertAlmostEqual(cls_avgs["cls-partial"], 40.0, places=2)
+
+    cls_dyn = aggregator.compute_dynamic_task_average(
+        cls_df, ["BirdsetHSN", "BirdsetNBP"], task_key="classification"
+    )
+    cls_dyn_avgs = dict(zip(cls_dyn["entry_id"], cls_dyn["Task Average"]))
+    self.assertAlmostEqual(cls_dyn_avgs["cls-full"], 70.0, places=2)
+    self.assertAlmostEqual(cls_dyn_avgs["cls-partial"], 40.0, places=2)
+
+    # Transcription missing dataset defaults to 100.0% WER (0.0 normalized),
+    # yielding (10 + 100) / 2 = 55% WER -> Task Average 45.0, below 90.0.
+    trn_df = aggregator.build_task_dataframe(recs, "transcription")
+    self.assertEqual(list(trn_df["entry_id"]), ["asr-full", "asr-partial"])
+    trn_avgs = dict(zip(trn_df["entry_id"], trn_df["Task Average"]))
+    self.assertAlmostEqual(trn_avgs["asr-full"], 90.0, places=2)
+    self.assertAlmostEqual(trn_avgs["asr-partial"], 45.0, places=2)
+
+    trn_dyn = aggregator.compute_dynamic_task_average(
+        trn_df, ["FleursEnUs", "LibriSpeechTestClean"], task_key="transcription"
+    )
+    self.assertEqual(list(trn_dyn["entry_id"]), ["asr-full", "asr-partial"])
+    trn_dyn_avgs = dict(zip(trn_dyn["entry_id"], trn_dyn["Task Average"]))
+    self.assertAlmostEqual(trn_dyn_avgs["asr-full"], 90.0, places=2)
+    self.assertAlmostEqual(trn_dyn_avgs["asr-partial"], 45.0, places=2)
+
+    # Selecting only FleursEnUs excludes the missing dataset from scope.
+    trn_sub = aggregator.compute_dynamic_task_average(
+        trn_df, ["FleursEnUs"], task_key="transcription"
+    )
+    trn_sub_avgs = dict(zip(trn_sub["entry_id"], trn_sub["Task Average"]))
+    self.assertAlmostEqual(trn_sub_avgs["asr-full"], 90.0, places=2)
+    self.assertAlmostEqual(trn_sub_avgs["asr-partial"], 90.0, places=2)
+
+  def test_lower_is_better_wer_above_100_clamped_to_zero(self):
+    recs = [
+        _sample_record(
+            "high-wer-asr",
+            "high-wer-asr",
+            None,
+            "transcription",
+            "SVQUrInSpeechTranscription",
+            ["ur-IN"],
+            1.50,
+        ),
+        _sample_record(
+            "cls-only",
+            "cls-only",
+            None,
+            "classification",
+            "SVQEnUsSpeakerGenderClassification",
+            ["en-US"],
+            0.0,
+            fine_type="Classification",
+        ),
+    ]
+    overall_df = aggregator.build_overall_dataframe(records=recs)
+    ov_avgs = dict(zip(overall_df["entry_id"], overall_df["Average ⬆️"]))
+    self.assertEqual(ov_avgs["high-wer-asr"], 0.0)
+    self.assertEqual(ov_avgs["cls-only"], 0.0)
+
+    dyn_overall = aggregator.compute_dynamic_overall_average(
+        overall_df, ["Classification", "Transcription"]
+    )
+    dyn_avgs = dict(zip(dyn_overall["entry_id"], dyn_overall["Average ⬆️"]))
+    self.assertEqual(dyn_avgs["high-wer-asr"], 0.0)
+    self.assertEqual(dyn_avgs["cls-only"], 0.0)
+
+    trn_df = aggregator.build_task_dataframe(recs, "transcription")
+    self.assertEqual(float(trn_df.iloc[0]["SVQUrIn"]), 150.0)
+    self.assertEqual(float(trn_df.iloc[0]["Task Average"]), 0.0)
+    dyn_trn = aggregator.compute_dynamic_task_average(
+        trn_df, ["SVQUrIn"], task_key="transcription"
+    )
+    self.assertEqual(float(dyn_trn.iloc[0]["Task Average"]), 0.0)
+
+  def test_coerce_float_or_default_invalid_and_non_finite_values(self):
+    bad_overall = pd.DataFrame([
+        {
+            "Model": "bad-model",
+            "Tags": "ASR",
+            "entry_id": "bad-model",
+            "Classification": "invalid",
+            "Transcription": float("inf"),
+        },
+        {
+            "Model": "neg-inf-model",
+            "Tags": "ASR",
+            "entry_id": "neg-inf-model",
+            "Classification": "—",
+            "Transcription": float("-inf"),
+        },
+    ])
+    dyn_overall = aggregator.compute_dynamic_overall_average(
+        bad_overall, ["Classification", "Transcription"]
+    )
+    avgs = dict(zip(dyn_overall["entry_id"], dyn_overall["Average ⬆️"]))
+    self.assertEqual(avgs["bad-model"], 0.0)
+    self.assertEqual(avgs["neg-inf-model"], 0.0)
+
+    bad_task = pd.DataFrame([{
+        "Model": "bad-asr",
+        "Tags": "ASR",
+        "entry_id": "bad-asr",
+        "FleursEnUs": "bad",
+        "LibriSpeechTestClean": float("-inf"),
+    }])
+    dyn_trn = aggregator.compute_dynamic_task_average(
+        bad_task,
+        ["FleursEnUs", "LibriSpeechTestClean"],
+        task_key="transcription",
+    )
+    self.assertEqual(float(dyn_trn.iloc[0]["Task Average"]), 0.0)
+
+  def test_dynamic_task_average_empty_dataset_selection_returns_nan(self):
+    df = pd.DataFrame([{
+        "Model": "asr",
+        "Tags": "ASR",
+        "entry_id": "asr",
+        "FleursEnUs": 10.0,
+    }])
+    dyn = aggregator.compute_dynamic_task_average(
+        df, [], task_key="transcription"
+    )
+    self.assertTrue(pd.isna(dyn.iloc[0]["Task Average"]))
+    self.assertTrue(
+        pd.isna(aggregator._compute_task_average_value([], "transcription"))
+    )
+
 
 if __name__ == "__main__":
   absltest.main()
