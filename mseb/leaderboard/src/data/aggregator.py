@@ -500,6 +500,7 @@ def build_leaderboard_tables(
     records: Optional[List[EvaluationRecord]] = None,
     results_dir: Optional[str] = None,
     models: Optional[List[ModelEntry]] = None,
+    internal_result_prefix: Optional[str] = None,
 ) -> LeaderboardData:
   """High-level coordinator that ingests results and constructs all leaderboard tables.
 
@@ -508,6 +509,8 @@ def build_leaderboard_tables(
       results_dir: Optional directory path to search for results if records is
         None.
       models: Optional list of ModelEntry objects.
+      internal_result_prefix: Optional subdirectory prefix under results_dir
+        whose records should be merged and marked as internal.
 
   Returns:
       LeaderboardData dataclass containing overall_df, task_dfs, models, and
@@ -515,8 +518,12 @@ def build_leaderboard_tables(
   """
   if records is None:
     resolved_dir = resolve_results_dir(results_dir)
-    models = discover_models(resolved_dir)
-    records = load_all_evaluation_data(resolved_dir)
+    models = discover_models(
+        resolved_dir, internal_result_prefix=internal_result_prefix
+    )
+    records = load_all_evaluation_data(
+        resolved_dir, internal_result_prefix=internal_result_prefix
+    )
 
   if models is None:
     models_map = {r.model_entry.entry_id: r.model_entry for r in records or []}
@@ -844,6 +851,19 @@ def filter_models_by_facets(
   return out
 
 
+def classify_dataset_visibility(
+    records: List[EvaluationRecord],
+) -> Dict[str, str]:
+  """Maps each dataset_name to 'Public' (canonical) or 'Internal'."""
+  public_datasets = {r.dataset_name for r in records if not r.is_internal}
+  return {
+      r.dataset_name: (
+          "Public" if r.dataset_name in public_datasets else "Internal"
+      )
+      for r in records
+  }
+
+
 def filter_records_by_facets(
     records: List[EvaluationRecord],
     *,
@@ -853,6 +873,8 @@ def filter_records_by_facets(
     selected_domains: Optional[List[str]] = None,
     selected_styles: Optional[List[str]] = None,
     selected_durations: Optional[List[str]] = None,
+    selected_visibilities: Optional[List[str]] = None,
+    dataset_visibility: Optional[Dict[str, str]] = None,
 ) -> List[EvaluationRecord]:
   """Filters EvaluationRecord entries by model IDs and task facets."""
   group_set = {str(g).strip() for g in selected_lang_groups or [] if g}
@@ -861,6 +883,12 @@ def filter_records_by_facets(
   domain_set = {str(d).strip() for d in selected_domains or [] if d}
   style_set = {str(s).strip() for s in selected_styles or [] if s}
   dur_set = {str(d).strip() for d in selected_durations or [] if d}
+  vis_set = {str(v).strip() for v in selected_visibilities or [] if v}
+  resolved_vis = (
+      dataset_visibility
+      if dataset_visibility is not None
+      else (classify_dataset_visibility(records) if vis_set else {})
+  )
 
   out: List[EvaluationRecord] = []
   for rec in records:
@@ -870,6 +898,8 @@ def filter_records_by_facets(
     ):
       continue
 
+    if vis_set and resolved_vis.get(rec.dataset_name, "Public") not in vis_set:
+      continue
     if has_lang_filter:
       rec_langs = [normalize_lang_code(l) for l in rec.eval_langs or [] if l]
       matches_lang = any(
@@ -974,7 +1004,10 @@ def build_models_catalog_df(
   return df
 
 
-def build_tasks_catalog_df(records: List[EvaluationRecord]) -> pd.DataFrame:
+def build_tasks_catalog_df(
+    records: List[EvaluationRecord],
+    dataset_visibility: Optional[Dict[str, str]] = None,
+) -> pd.DataFrame:
   """Builds a curated Tasks directory DataFrame for the Tasks view."""
   by_ds: Dict[str, Dict[str, Any]] = {}
   for rec in records:
@@ -1001,6 +1034,11 @@ def build_tasks_catalog_df(records: List[EvaluationRecord]) -> pd.DataFrame:
       by_ds[ds] = {
           "Dataset": ds_cell,
           "Category": tname.capitalize(),
+          **(
+              {"Visibility": dataset_visibility.get(ds, "Public")}
+              if dataset_visibility is not None
+              else {}
+          ),
           "Domain(s)": ", ".join(facets["domains"]),
           "Type": ", ".join(facets["styles"] + facets["durations"]),
           "Language(s)": ", ".join(langs) if langs else "—",
@@ -1032,6 +1070,7 @@ def build_tasks_catalog_df(records: List[EvaluationRecord]) -> pd.DataFrame:
         columns=[
             "Dataset",
             "Category",
+            *(["Visibility"] if dataset_visibility is not None else []),
             "Domain(s)",
             "Type",
             "Language(s)",
@@ -1084,6 +1123,7 @@ def compute_filtered_views(
     selected_domains: Optional[List[str]] = None,
     selected_styles: Optional[List[str]] = None,
     selected_durations: Optional[List[str]] = None,
+    selected_visibilities: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
   """Recomputes Overall, per-task, Models, Tasks, and KPIs under active filters."""
   filtered_models = filter_models_by_facets(
@@ -1096,15 +1136,21 @@ def compute_filtered_views(
   )
   allowed_ids = {m.entry_id for m in filtered_models}
 
+  all_recs = data.records or []
+  has_internal_tasks = any(r.is_internal for r in all_recs)
+  dataset_visibility = (
+      classify_dataset_visibility(all_recs) if has_internal_tasks else None
+  )
+
   has_task_filter = bool(
       selected_lang_groups
       or selected_langs
       or selected_domains
       or selected_styles
       or selected_durations
+      or selected_visibilities
   )
 
-  all_recs = data.records or []
   task_only_records = filter_records_by_facets(
       all_recs,
       allowed_entry_ids=None,
@@ -1113,6 +1159,8 @@ def compute_filtered_views(
       selected_domains=selected_domains,
       selected_styles=selected_styles,
       selected_durations=selected_durations,
+      selected_visibilities=selected_visibilities,
+      dataset_visibility=dataset_visibility,
   )
   scoped_records = [
       r for r in task_only_records if r.model_entry.entry_id in allowed_ids
@@ -1166,7 +1214,10 @@ def compute_filtered_views(
             r.model_entry.metadata,
         )["is_asr_truth"]
     ]
-  tasks_df = build_tasks_catalog_df(tasks_catalog_records)
+  tasks_df = build_tasks_catalog_df(
+      tasks_catalog_records,
+      dataset_visibility=dataset_visibility,
+  )
 
   total_langs = len(_collect_normalized_langs(all_recs))
   active_langs = len(_collect_normalized_langs(scoped_records))
@@ -1189,6 +1240,7 @@ def compute_filtered_views(
       + (1 if selected_domains else 0)
       + (1 if selected_styles else 0)
       + (1 if selected_durations else 0)
+      + (1 if selected_visibilities else 0)
   )
 
   return {

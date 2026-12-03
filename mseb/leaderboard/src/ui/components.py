@@ -199,6 +199,7 @@ def resolve_table_column_widths(df: pd.DataFrame) -> Optional[list[str]]:
       "Evaluated Categories": "200px",
       "Dataset": "225px",
       "Category": "155px",
+      "Visibility": "96px",
       "Domain(s)": "175px",
       "Type": "110px",
       "Language(s)": "124px",

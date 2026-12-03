@@ -12,16 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import dataclasses
 import importlib
 import importlib.util
-
+import json
 import os
+import tempfile
+from unittest import mock
 
 from absl.testing import absltest
 import pandas as pd
 from src import config
 from src.data import aggregator
 from src.data import models
+from src.data import parser
 from src.utils import formatting
 
 _HAS_GRADIO = importlib.util.find_spec("gradio") is not None
@@ -698,6 +702,257 @@ class AggregatorTest(absltest.TestCase):
     self.assertEqual(list(exported.columns), ["Rank", "Model", "Average ⬆️"])
     for p in csv_paths:
       self.assertTrue(os.path.exists(p))
+
+  def _write_sample_transcription_jsonl(
+      self, path: str, dataset_name: str, wer: float = 0.15
+  ) -> None:
+    record = {
+        "name": "demo_stt",
+        "sub_task_name": "speech_transcription",
+        "task_metadata": {
+            "name": dataset_name,
+            "type": "SpeechTranscription",
+            "main_score": "WER",
+            "eval_langs": ["en-US"],
+            "domains": ["speech"],
+        },
+        "scores": [{
+            "metric": "WER",
+            "value": wer,
+            "min": 0,
+            "max": 1.0,
+        }],
+    }
+    with open(path, "w", encoding="utf-8") as f:
+      f.write(json.dumps(record) + "\n")
+
+  def test_resolve_internal_result_prefix(self):
+    self.assertEqual(
+        config.resolve_internal_result_prefix("/private/evals/"),
+        "private/evals",
+    )
+    self.assertIsNone(config.resolve_internal_result_prefix(""))
+    with self.assertRaises(ValueError):
+      config.resolve_internal_result_prefix("../secret")
+    with mock.patch.dict(
+        os.environ, {"MSEB_INTERNAL_RESULT_PREFIX": "custom_dir/"}
+    ):
+      self.assertEqual(config.resolve_internal_result_prefix(), "custom_dir")
+      self.assertIsNone(config.resolve_internal_result_prefix(""))
+    with mock.patch.dict(os.environ, {"MSEB_INTERNAL_RESULT_PREFIX": ""}):
+      self.assertIsNone(config.resolve_internal_result_prefix())
+
+  def test_internal_result_prefix_overlay_and_visibility(self):
+    with tempfile.TemporaryDirectory() as tmpdir:
+      canonical_dir = os.path.join(tmpdir, "demo-model")
+      overlay_dir = os.path.join(tmpdir, "private", "demo-model")
+      os.makedirs(canonical_dir)
+      os.makedirs(overlay_dir)
+      with open(
+          os.path.join(canonical_dir, "model.json"), "w", encoding="utf-8"
+      ) as f:
+        json.dump(
+            {"name": "Demo Model Display", "url": "https://example.com/demo"},
+            f,
+        )
+      self._write_sample_transcription_jsonl(
+          os.path.join(canonical_dir, "FleursEnUsSpeechTranscription.jsonl"),
+          "FleursEnUsSpeechTranscription",
+          wer=0.10,
+      )
+      self._write_sample_transcription_jsonl(
+          os.path.join(overlay_dir, "InternalCustomSpeechTranscription.jsonl"),
+          "InternalCustomSpeechTranscription",
+          wer=0.05,
+      )
+
+      discovered = parser.discover_models(
+          tmpdir, internal_result_prefix="private"
+      )
+      self.assertEqual([d.entry_id for d in discovered], ["demo-model"])
+      self.assertEqual(discovered[0].display_name, "Demo Model Display")
+
+      recs = parser.load_all_evaluation_data(
+          tmpdir, internal_result_prefix="private"
+      )
+      by_ds = {r.dataset_name: r for r in recs}
+      self.assertFalse(by_ds["FleursEnUsSpeechTranscription"].is_internal)
+      self.assertTrue(by_ds["InternalCustomSpeechTranscription"].is_internal)
+
+      disabled_recs = parser.load_all_evaluation_data(
+          tmpdir, internal_result_prefix=""
+      )
+      self.assertTrue(all(not r.is_internal for r in disabled_recs))
+      self.assertEqual(
+          sorted(r.model_entry.entry_id for r in disabled_recs),
+          ["demo-model", "private/demo-model"],
+      )
+
+  def test_visibility_filtering_and_classification(self):
+    pub_rec = _sample_record(
+        "model-a",
+        "model-a",
+        None,
+        "transcription",
+        "FleursEnUsSpeechTranscription",
+        ["en-US"],
+        0.10,
+    )
+    shared_pub = _sample_record(
+        "model-a",
+        "model-a",
+        None,
+        "transcription",
+        "SVQEnUsSpeechTranscription",
+        ["en-US"],
+        0.12,
+    )
+    shared_int = dataclasses.replace(
+        _sample_record(
+            "model-b",
+            "model-b",
+            None,
+            "transcription",
+            "SVQEnUsSpeechTranscription",
+            ["en-US"],
+            0.14,
+        ),
+        is_internal=True,
+    )
+    internal_only = dataclasses.replace(
+        _sample_record(
+            "model-a",
+            "model-a",
+            None,
+            "transcription",
+            "InternalCustomSpeechTranscription",
+            ["en-US"],
+            0.08,
+        ),
+        is_internal=True,
+    )
+
+    public_only_data = aggregator.build_leaderboard_tables(
+        records=[pub_rec, shared_pub]
+    )
+    public_only_views = aggregator.compute_filtered_views(public_only_data)
+    self.assertNotIn("Visibility", public_only_views["tasks_df"].columns)
+
+    mixed_recs = [pub_rec, shared_pub, shared_int, internal_only]
+    vis_map = aggregator.classify_dataset_visibility(mixed_recs)
+    self.assertEqual(
+        vis_map,
+        {
+            "FleursEnUsSpeechTranscription": "Public",
+            "SVQEnUsSpeechTranscription": "Public",
+            "InternalCustomSpeechTranscription": "Internal",
+        },
+    )
+
+    mixed_data = aggregator.build_leaderboard_tables(records=mixed_recs)
+    unfiltered = aggregator.compute_filtered_views(mixed_data)
+    self.assertIn("Visibility", unfiltered["tasks_df"].columns)
+    self.assertFalse(unfiltered["has_task_filter"])
+    self.assertEqual(unfiltered["kpis"]["active_filter_count"], 0)
+    vis_by_ds = dict(
+        zip(
+            unfiltered["tasks_df"]["Dataset"],
+            unfiltered["tasks_df"]["Visibility"],
+        )
+    )
+    self.assertEqual(vis_by_ds["FleursEnUsSpeechTranscription"], "Public")
+    self.assertEqual(vis_by_ds["SVQEnUsSpeechTranscription"], "Public")
+    self.assertEqual(vis_by_ds["InternalCustomSpeechTranscription"], "Internal")
+
+    only_internal = aggregator.compute_filtered_views(
+        mixed_data, selected_visibilities=["Internal"]
+    )
+    self.assertTrue(only_internal["has_task_filter"])
+    self.assertEqual(only_internal["kpis"]["active_filter_count"], 1)
+    self.assertEqual(
+        list(only_internal["tasks_df"]["Dataset"]),
+        ["InternalCustomSpeechTranscription"],
+    )
+
+    only_public = aggregator.compute_filtered_views(
+        mixed_data, selected_visibilities=["Public"]
+    )
+    self.assertTrue(only_public["has_task_filter"])
+    self.assertEqual(only_public["kpis"]["active_filter_count"], 1)
+    self.assertEqual(
+        sorted(only_public["tasks_df"]["Dataset"]),
+        ["FleursEnUsSpeechTranscription", "SVQEnUsSpeechTranscription"],
+    )
+
+    both = aggregator.compute_filtered_views(
+        mixed_data, selected_visibilities=["Public", "Internal"]
+    )
+    self.assertTrue(both["has_task_filter"])
+    self.assertEqual(both["kpis"]["active_tasks"], 3)
+
+  @absltest.skipUnless(_HAS_GRADIO, "gradio not installed")
+  def test_visibility_filter_ui_with_internal_result_prefix(self):
+    app_mod = importlib.import_module("app")
+    gr = importlib.import_module("gradio")
+
+    with tempfile.TemporaryDirectory() as public_dir:
+      canonical_dir = os.path.join(public_dir, "demo-model")
+      os.makedirs(canonical_dir)
+      self._write_sample_transcription_jsonl(
+          os.path.join(canonical_dir, "FleursEnUsSpeechTranscription.jsonl"),
+          "FleursEnUsSpeechTranscription",
+      )
+      pub_data = aggregator.build_leaderboard_tables(
+          records=parser.load_all_evaluation_data(
+              public_dir, internal_result_prefix="private"
+          )
+      )
+      pub_choices = app_mod._discover_filter_choices(pub_data)
+      self.assertEqual(pub_choices["visibilities"], [])
+      pub_demo = app_mod.create_app(
+          public_dir, internal_result_prefix="private"
+      )
+      pub_vis_groups = [
+          c
+          for c in pub_demo.blocks.values()
+          if isinstance(c, gr.CheckboxGroup)
+          and getattr(c, "choices", None)
+          == [("Public", "Public"), ("Internal", "Internal")]
+      ]
+      self.assertEqual(pub_vis_groups, [])
+
+    with tempfile.TemporaryDirectory() as internal_dir:
+      canonical_dir = os.path.join(internal_dir, "demo-model")
+      overlay_dir = os.path.join(internal_dir, "private", "demo-model")
+      os.makedirs(canonical_dir)
+      os.makedirs(overlay_dir)
+      self._write_sample_transcription_jsonl(
+          os.path.join(canonical_dir, "FleursEnUsSpeechTranscription.jsonl"),
+          "FleursEnUsSpeechTranscription",
+      )
+      self._write_sample_transcription_jsonl(
+          os.path.join(overlay_dir, "InternalCustomSpeechTranscription.jsonl"),
+          "InternalCustomSpeechTranscription",
+      )
+      int_data = aggregator.build_leaderboard_tables(
+          records=parser.load_all_evaluation_data(
+              internal_dir, internal_result_prefix="private"
+          )
+      )
+      int_choices = app_mod._discover_filter_choices(int_data)
+      self.assertEqual(int_choices["visibilities"], ["Public", "Internal"])
+      int_demo = app_mod.create_app(
+          internal_dir, internal_result_prefix="private"
+      )
+      int_vis_groups = [
+          c
+          for c in int_demo.blocks.values()
+          if isinstance(c, gr.CheckboxGroup)
+          and getattr(c, "choices", None)
+          == [("Public", "Public"), ("Internal", "Internal")]
+      ]
+      self.assertLen(int_vis_groups, 1)
+      self.assertTrue(int_vis_groups[0].parent.visible)
 
 
 if __name__ == "__main__":
