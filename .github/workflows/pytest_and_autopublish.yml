@@ -41,6 +41,10 @@ jobs:
             extras: "dev,scann,sentence-transformers"
             marker: "embedding"
 
+          - name: "Nemo"
+            extras: "dev,nemo"
+            marker: "nemo"
+
     name: Pytest (${{ matrix.name }})
 
     steps:

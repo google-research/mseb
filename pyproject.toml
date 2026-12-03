@@ -73,6 +73,9 @@ elevenlabs = [
 litert = [
     "ai-edge-litert>=1.2.0",
 ]
+nemo = [
+    "nemo_toolkit[asr]>=2.0.0",
+]
 scann = [
     "scann>=1.4.2",
 ]
@@ -113,6 +116,7 @@ markers = [
     "segmentation: marks tests for the segmentation optional dependency",
     "scann: marks tests for the scann optional dependency",
     "embedding: marks tests to filter for embedding functionality",
+    "nemo: marks tests for the nemo optional dependency",
 ]
 
 [project.scripts]
