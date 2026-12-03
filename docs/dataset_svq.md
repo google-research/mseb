@@ -18,4 +18,4 @@ on Wikipedia content.
 
 ## References
 
--   **Hugging Face:** [google/svq](https://huggingface.co/datasets/google/svq)
+-   **Hugging Face:** [google/mseb_svq](https://huggingface.co/datasets/google/mseb_svq)

@@ -187,7 +187,7 @@ def _make_task_class(
           'metadata': types.TaskMetadata(
               name=class_name,
               description=description,
-              reference='https://huggingface.co/datasets/google/svq',
+              reference='https://huggingface.co/datasets/google/mseb_svq',
               documentation_file=(
                   'https://github.com/google-research/mseb/blob/main/docs/svq_reasoning.md'
               ),
@@ -200,7 +200,7 @@ def _make_task_class(
               revision='1.0.0',
               dataset=types.Dataset(
                   name='SVQ',
-                  path='https://huggingface.co/datasets/google/svq',
+                  path='https://huggingface.co/datasets/google/mseb_svq',
                   revision=svq.VERSION,
               ),
               scores=[reasoning_evaluator.gmean_f1(), reasoning_evaluator.f1()],

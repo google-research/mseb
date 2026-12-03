@@ -156,11 +156,11 @@ class SimpleVoiceQuestionsTest(absltest.TestCase):
       sound = dataset.get_sound({"utt_id": "utt_stream_1"})
 
     mock_read_json.assert_called_once_with(
-        "https://huggingface.co/datasets/google/svq/resolve/main/utt_index.jsonl",
+        "https://huggingface.co/datasets/google/mseb_svq/resolve/main/utt_index.jsonl",
         lines=True,
     )
     mock_read_parquet.assert_called_once_with(
-        "https://huggingface.co/datasets/google/svq/resolve/main/utts_en_us_clean.parquet",
+        "https://huggingface.co/datasets/google/mseb_svq/resolve/main/utts_en_us_clean.parquet",
         columns=["waveform"],
     )
     self.assertEqual(sound.context.id, "utt_stream_1")
