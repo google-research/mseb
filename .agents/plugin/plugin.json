@@ -1,0 +1,28 @@
+{
+  "name": "mseb",
+  "displayName": "MSEB",
+  "version": "0.1.0",
+  "description": "Add speech, audio, and multimodal encoders, run benchmark evaluations, and validate leaderboard submissions for the Massive Sound Embedding Benchmark (MSEB).",
+  "author": {
+    "name": "Google",
+    "url": "https://github.com/google-research/mseb"
+  },
+  "homepage": "https://github.com/google-research/mseb",
+  "repository": "https://github.com/google-research/mseb",
+  "license": "Apache-2.0",
+  "category": "research",
+  "keywords": [
+    "mseb",
+    "audio",
+    "speech",
+    "asr",
+    "embeddings",
+    "benchmark",
+    "evaluation"
+  ],
+  "suggestedPrompts": [
+    "Add a new MSEB encoder for a Hugging Face audio model and verify it on testdata",
+    "Download the English SVQ split and run a Debug ASR evaluation with run_task",
+    "Validate my MSEB evaluation JSONLs and prepare a leaderboard submission PR"
+  ]
+}
