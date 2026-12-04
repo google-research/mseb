@@ -11,6 +11,9 @@ improved sound representations.
 
 The published leaderboard can be found at: https://huggingface.co/spaces/google/mseb-leaderboard
 
+Task types, datasets, and task documentation are indexed in the
+[documentation guide](https://github.com/google-research/mseb/blob/main/docs/README.md).
+
 ## Evaluate with a Coding Agent
 
 This repository includes agent instructions (`AGENTS.md` / `GEMINI.md`) and
