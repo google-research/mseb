@@ -117,6 +117,6 @@ GitHub PR:
   (and any intentional encoder registration files) are staged; no `.venv`,
   runner caches, downloaded datasets, or model weights.
 - [ ] **Reproducibility metadata in PR description:** Record the `mseb` git
-  commit / version, dataset revision (e.g. `google/svq` `2.0.0`), hardware
+  commit / version, dataset revision (e.g. `google/mseb_svq` `2.0.0`), hardware
   used, and exact `run_task` command(s) so reviewers can reproduce the
   submission.

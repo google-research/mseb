@@ -16,7 +16,7 @@ In a GitHub checkout, the Python package lives under `mseb/`:
   `CollectionEncoder`, `CascadeEncoder`, encoder implementations, and
   `mseb/encoders/registration/` (`EncoderMetadata` auto-discovery).
 - `mseb/dataset.py`, `mseb/datasets/`: dataset loaders
-  (`SimpleVoiceQuestionsDataset` for `google/svq`, `FSD50KDataset`,
+  (`SimpleVoiceQuestionsDataset` for `google/mseb_svq`, `FSD50KDataset`,
   `SpeechMassiveDataset`, `BirdsetDataset`, `Flickr8kDataset`,
   `SpokenCocoDataset`, `DoppelgangerDataset`).
 - `mseb/task.py`, `mseb/tasks/`: `MSEBTask` subclasses discovered via
@@ -73,7 +73,7 @@ In a GitHub checkout, the Python package lives under `mseb/`:
 - **Dataset base-path precedence (`mseb/dataset.py`):** `base_path` constructor
   argument > `--dataset_basepath` CLI flag > `default_basepath` in
   `dataset.get_base_path()` (`None` in open-source builds). Download public
-  datasets locally (for example `google/svq` from Hugging Face) and pass
+  datasets locally (for example `google/mseb_svq` from Hugging Face) and pass
   `--dataset_basepath=/path/to/data`.
 - **Runner & task caches (`--runner_cache_basepath`, `--task_cache_basepath`):**
   `DirectRunner` reuses existing `embeddings*` files in

@@ -108,7 +108,7 @@ def create_svq_stability_variant(
                   f"Stability profiling ({mode} focus) task on SVQ"
                   f"for {locale}. Measures representational drift under noise."
               ),
-              reference="https://huggingface.co/datasets/google/svq",
+              reference="https://huggingface.co/datasets/google/mseb_svq",
               dataset_documentation_file=(
                   "https://github.com/google-research/mseb/blob/main/docs/dataset_svq.md"
               ),
@@ -118,7 +118,7 @@ def create_svq_stability_variant(
               revision="1.0.0",
               dataset=types.Dataset(
                   name="SVQ",
-                  path="https://huggingface.co/datasets/google/svq",
+                  path="https://huggingface.co/datasets/google/mseb_svq",
                   revision=svq.VERSION,
               ),
               scores=[main_score_obj],
