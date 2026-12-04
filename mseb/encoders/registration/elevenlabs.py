@@ -42,10 +42,14 @@ _ELEVENLABS_KEYTERMS_URL = (
 )
 
 
-def _params(no_verbatim: bool, use_keyterms: bool):
+def _params(
+    no_verbatim: bool,
+    use_keyterms: bool,
+    model_id: str | None = None,
+):
   return lambda: dict(
       api_key=_ELEVENLABS_API_KEY.value or None,
-      model_id=_ELEVENLABS_S2T_MODEL_ID.value,
+      model_id=model_id or _ELEVENLABS_S2T_MODEL_ID.value,
       no_verbatim=no_verbatim,
       use_keyterms=use_keyterms,
       # SVQ-style single-speaker queries: no speaker labels or event tags, as
@@ -97,6 +101,57 @@ encoder_registry.register_encoder(
         name="elevenlabs_scribe_v2_verbatim_contextual",
         encoder=elevenlabs_s2t_encoder.ElevenLabsSpeechToTextEncoder,
         params=_params(no_verbatim=False, use_keyterms=True),
+        url=_ELEVENLABS_KEYTERMS_URL,
+        base_model="elevenlabs",
+        tags=("contextual",),
+    )
+)
+
+# ElevenLabs Scribe v3 registrations (clean, verbatim, and contextual variants).
+encoder_registry.register_encoder(
+    encoder_registry.EncoderMetadata(
+        name="elevenlabs_scribe_v3",
+        encoder=elevenlabs_s2t_encoder.ElevenLabsSpeechToTextEncoder,
+        params=_params(
+            no_verbatim=True, use_keyterms=False, model_id="scribe_v3"
+        ),
+        url=_ELEVENLABS_URL,
+        base_model="elevenlabs",
+    )
+)
+
+encoder_registry.register_encoder(
+    encoder_registry.EncoderMetadata(
+        name="elevenlabs_scribe_v3_verbatim",
+        encoder=elevenlabs_s2t_encoder.ElevenLabsSpeechToTextEncoder,
+        params=_params(
+            no_verbatim=False, use_keyterms=False, model_id="scribe_v3"
+        ),
+        url=_ELEVENLABS_URL,
+        base_model="elevenlabs",
+    )
+)
+
+encoder_registry.register_encoder(
+    encoder_registry.EncoderMetadata(
+        name="elevenlabs_scribe_v3_contextual",
+        encoder=elevenlabs_s2t_encoder.ElevenLabsSpeechToTextEncoder,
+        params=_params(
+            no_verbatim=True, use_keyterms=True, model_id="scribe_v3"
+        ),
+        url=_ELEVENLABS_KEYTERMS_URL,
+        base_model="elevenlabs",
+        tags=("contextual",),
+    )
+)
+
+encoder_registry.register_encoder(
+    encoder_registry.EncoderMetadata(
+        name="elevenlabs_scribe_v3_verbatim_contextual",
+        encoder=elevenlabs_s2t_encoder.ElevenLabsSpeechToTextEncoder,
+        params=_params(
+            no_verbatim=False, use_keyterms=True, model_id="scribe_v3"
+        ),
         url=_ELEVENLABS_KEYTERMS_URL,
         base_model="elevenlabs",
         tags=("contextual",),

@@ -49,6 +49,10 @@ class EncoderRegistryTest(parameterized.TestCase):
       "elevenlabs_sdk_scribe_v2_verbatim",
       "elevenlabs_scribe_v2_contextual",
       "elevenlabs_scribe_v2_verbatim_contextual",
+      "elevenlabs_scribe_v3",
+      "elevenlabs_scribe_v3_verbatim",
+      "elevenlabs_scribe_v3_contextual",
+      "elevenlabs_scribe_v3_verbatim_contextual",
       "granite_speech_5.0_470m_turboctc",
       "granite_4.0_1b_speech",
       "granite_speech_5.0_2b",
@@ -100,6 +104,36 @@ class EncoderRegistryTest(parameterized.TestCase):
       self.assertTrue(meta.load().use_language_hint)
     with flagsaver.flagsaver(whisper_use_language_hint=False):
       self.assertFalse(meta.load().use_language_hint)
+
+  @parameterized.named_parameters(
+      ("clean", "elevenlabs_scribe_v3", True, False, ()),
+      ("verbatim", "elevenlabs_scribe_v3_verbatim", False, False, ()),
+      (
+          "contextual",
+          "elevenlabs_scribe_v3_contextual",
+          True,
+          True,
+          ("contextual",),
+      ),
+      (
+          "verbatim_contextual",
+          "elevenlabs_scribe_v3_verbatim_contextual",
+          False,
+          True,
+          ("contextual",),
+      ),
+  )
+  def test_elevenlabs_scribe_v3_registration(
+      self, name, expected_no_verbatim, expected_use_keyterms, expected_tags
+  ):
+    meta = encoder_registry.get_encoder_metadata(name)
+    self.assertEqual(meta.tags, expected_tags)
+    encoder = meta.load()
+    self.assertEqual(encoder._model_id, "scribe_v3")
+    self.assertEqual(encoder._no_verbatim, expected_no_verbatim)
+    self.assertEqual(encoder._use_keyterms, expected_use_keyterms)
+    self.assertFalse(encoder._tag_audio_events)
+    self.assertFalse(encoder._diarize)
 
 
 if __name__ == "__main__":

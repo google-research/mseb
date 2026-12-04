@@ -115,7 +115,8 @@ class ElevenLabsSpeechToTextEncoder(encoder.MultiModalEncoder):
     Args:
       api_key: ElevenLabs API key. If None, the SDK falls back to the
         `ELEVENLABS_API_KEY` environment variable.
-      model_id: Speech-to-Text model, e.g. `scribe_v2` or `scribe_v1`.
+      model_id: Speech-to-Text model, e.g. `scribe_v3`, `scribe_v2`, or
+        `scribe_v1`.
       word_timestamps: Whether to return word-level or utterance-level
         timestamps.
       no_verbatim: If True, request a clean transcript (disfluencies removed);
