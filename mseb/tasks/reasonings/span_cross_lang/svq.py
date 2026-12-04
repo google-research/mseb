@@ -85,7 +85,7 @@ class SVQSpanCrossLangReasoning(reasoning.ReasoningTask):
     return df
 
   def multimodal_inputs(self) -> Iterable[types.SoundWithTitleAndContext]:
-    default_context_key = 'span_context_title_cross_lang'
+    default_context_key = 'span_context_text_cross_lang'
     context_key = reasoning.CONTEXT_KEY.value or default_context_key
     df = self._task_data(
         f'utts_{self.locale}_*',
