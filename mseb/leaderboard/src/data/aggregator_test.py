@@ -391,6 +391,7 @@ class AggregatorTest(absltest.TestCase):
         "BirdsetNBPClassification",
         "BirdsetPOWClassification",
         "FSD50KTestClassification",
+        "FSD50KTestClassificationCommercial",
         "SVQEnUsSpeakerGenderClassification",
         "SpeechMassiveDeDeSpeakerGenderClassification",
         "SpeechMassiveDeDeIntentClassification",
@@ -400,10 +401,17 @@ class AggregatorTest(absltest.TestCase):
         [
             "Birdset",
             "FSD50KTest",
+            "FSD50KTestCommercial",
             "SVQSpeakerGender",
             "SpeechMassiveSpeakerGender",
             "SpeechMassiveIntent",
         ],
+    )
+    self.assertEqual(
+        config.get_available_task_subsets(
+            "classification", ["FSD50KTest", "FSD50KTestCommercial"]
+        ),
+        ["FSD50KTest", "FSD50KTestCommercial"],
     )
     self.assertEqual(
         config.expand_task_subsets(
@@ -415,6 +423,12 @@ class AggregatorTest(absltest.TestCase):
             "BirdsetPOWClassification",
             "FSD50KTestClassification",
         ],
+    )
+    self.assertEqual(
+        config.expand_task_subsets(
+            "classification", ["FSD50KTestCommercial"], cls_cols
+        ),
+        ["FSD50KTestClassificationCommercial"],
     )
     self.assertEqual(
         config.expand_task_subsets("classification", None, cls_cols), cls_cols
@@ -433,12 +447,20 @@ class AggregatorTest(absltest.TestCase):
         "BirdsetHSN",
         "BirdsetNBP",
         "FSD50KTest",
+        "FSD50KTestCommercial",
+        "FSD50KTestClusteringCommercial",
         "SVQEnUs",
         "SVQClusteringArEg",
     ]
     self.assertEqual(
         config.get_available_task_subsets("clustering", clu_cols),
-        ["Birdset", "FSD50KTest", "SVQClustering"],
+        ["Birdset", "FSD50KTest", "FSD50KTestCommercial", "SVQClustering"],
+    )
+    self.assertEqual(
+        config.expand_task_subsets(
+            "clustering", ["FSD50KTestCommercial"], clu_cols
+        ),
+        ["FSD50KTestCommercial", "FSD50KTestClusteringCommercial"],
     )
 
     rsn_cols = ["SVQEnUsSpanInLangReasoning", "SVQJaJpSpanCrossLangReasoning"]
