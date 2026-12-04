@@ -1,0 +1,180 @@
+# Publishes the standalone Antigravity plugin tree to an orphan `plugin` branch
+# so `agy plugin install https://github.com/google-research/mseb/tree/plugin`
+# downloads only the plugin files instead of cloning the full repository.
+name: Publish Antigravity plugin branch
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - ".agents/plugin/plugin.json"
+      - ".agents/skills/**"
+      - "LICENSE"
+      - "README.md"
+      - ".github/workflows/publish_plugin_branch.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish-plugin-branch-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-plugin:
+    if: >-
+      github.repository == 'google-research/mseb'
+      && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout plugin sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            /.agents/plugin/plugin.json
+            /.agents/skills/
+            /LICENSE
+            /README.md
+          sparse-checkout-cone-mode: false
+
+      - name: Assemble and validate plugin bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage_dir="${RUNNER_TEMP}/mseb-plugin"
+          rm -rf "${stage_dir}"
+          mkdir -p "${stage_dir}/skills"
+          cp -P .agents/plugin/plugin.json "${stage_dir}/plugin.json"
+          cp -P LICENSE "${stage_dir}/LICENSE"
+          if [[ -L README.md || ! -f README.md ]]; then
+            echo "ERROR: README.md must be a regular file" >&2
+            exit 1
+          fi
+          {
+            printf '> **Note:** This plugin bundle is auto-generated from the `main` branch\n'
+            printf '> (`.agents/`); submit edits and pull requests against `main` rather than the\n'
+            printf '> `plugin` branch.\n\n'
+            cat README.md
+          } > "${stage_dir}/README.md"
+          cp -R .agents/skills/. "${stage_dir}/skills/"
+
+          python3 - "${stage_dir}" <<'PY'
+          import json
+          import pathlib
+          import re
+          import sys
+
+          VERSION_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9._+-]*[A-Za-z0-9_+-])?\Z")
+          FORBIDDEN_NAMES = frozenset({"BUILD", "BUILD.bazel", "METADATA", "OWNERS"})
+
+          def require(cond: bool, msg: str) -> None:
+            if not cond:
+              raise SystemExit(f"ERROR: {msg}")
+
+          # Structural framing check only; full YAML parsing (including duplicate
+          # keys and field types) runs in presubmit unit tests so this workflow
+          # stays stdlib-only and cannot diverge from a real YAML parser.
+          def validate_frontmatter_framing(text: str, path: pathlib.Path) -> None:
+            lines = text.splitlines()
+            require(
+                len(lines) >= 3 and lines[0] == "---",
+                f"Missing YAML frontmatter: {path}",
+            )
+            end = next((i for i in range(1, len(lines)) if lines[i] == "---"), None)
+            require(end is not None, f"Unclosed YAML frontmatter: {path}")
+            header = lines[1:end]
+            require(
+                any(line.strip() for line in header),
+                f"Empty YAML frontmatter: {path}",
+            )
+            require(
+                all("---" not in line for line in header),
+                f"Unexpected '---' in frontmatter: {path}",
+            )
+
+          root = pathlib.Path(sys.argv[1])
+          for name in ("plugin.json", "LICENSE", "README.md"):
+            path = root / name
+            require(not path.is_symlink(), f"Unexpected symlink: {name}")
+            require(path.is_file(), f"Missing {name}")
+
+          manifest = json.loads((root / "plugin.json").read_text("utf-8"))
+          require(isinstance(manifest, dict), "plugin.json must be a JSON object")
+          require(manifest.get("name") == "mseb", "Unexpected plugin name")
+          version = manifest.get("version")
+          require(
+              isinstance(version, str) and bool(VERSION_RE.fullmatch(version)),
+              f"Invalid version: {version!r}",
+          )
+          require("skills" not in manifest, "Manifest must omit 'skills'")
+
+          skills_dir = root / "skills"
+          children = sorted(skills_dir.iterdir())
+          require(bool(children), "No skill directories found")
+          for child in children:
+            require(
+                not child.is_symlink() and child.is_dir(),
+                f"Unexpected non-directory entry under skills/: {child.name}",
+            )
+          for entry in root.rglob("*"):
+            require(not entry.is_symlink(), f"Unexpected symlink: {entry}")
+            require(
+                entry.name not in FORBIDDEN_NAMES,
+                f"Forbidden build/metadata file in bundle: {entry}",
+            )
+            rel_parts = entry.relative_to(root).parts
+            require(
+                not any(p.startswith(".") for p in rel_parts),
+                f"Dot-prefixed entry not allowed: {entry}",
+            )
+          for skill_dir in children:
+            skill_md = skill_dir / "SKILL.md"
+            require(skill_md.is_file(), f"Missing {skill_md}")
+            validate_frontmatter_framing(skill_md.read_text("utf-8"), skill_md)
+          print(f"Validated {len(children)} skills: {[d.name for d in children]}")
+          PY
+
+      - name: Publish orphan plugin branch
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          stage_dir="${RUNNER_TEMP}/mseb-plugin"
+          trap 'rm -rf "${stage_dir}"' EXIT
+          remote="https://github.com/google-research/mseb.git"
+          source_sha="$(git -C "${GITHUB_WORKSPACE}" rev-parse --short=12 HEAD)"
+          cd "${stage_dir}"
+
+          git init -b plugin
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          local_tree="$(git write-tree)"
+
+          basic_auth="$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)"
+          echo "::add-mask::${basic_auth}"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic_auth}"
+
+          old_oid="$(git ls-remote --heads "${remote}" refs/heads/plugin | awk '$2 == "refs/heads/plugin" {print $1}')"
+          msg="Publish MSEB Antigravity plugin from ${source_sha}"
+          if [[ -n "${old_oid}" ]]; then
+            git fetch --depth 1 "${remote}" refs/heads/plugin
+            fetched_oid="$(git rev-parse --verify FETCH_HEAD)"
+            remote_tree="$(git rev-parse --verify "${fetched_oid}^{tree}")"
+            if [[ "${local_tree}" == "${remote_tree}" ]]; then
+              echo "Plugin branch tree is already up to date."
+              exit 0
+            fi
+            new_oid="$(git commit-tree "${local_tree}" -p "${fetched_oid}" -m "${msg}")"
+          else
+            new_oid="$(git commit-tree "${local_tree}" -m "${msg}")"
+          fi
+          git push "${remote}" "${new_oid}:refs/heads/plugin"
