@@ -1,0 +1,9 @@
+{
+  "name": "gpt-audio-1.5",
+  "url": "https://developers.openai.com/api/docs/models/gpt-audio-1.5",
+  "org": "OpenAI",
+  "model_type": "LLM",
+  "open_weights": false,
+  "architecture": "GPT Audio 1.5 Native Audio-Text Transformer",
+  "params": "—"
+}
