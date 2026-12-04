@@ -1,4 +1,9 @@
 {
   "name": "gpt-4o-mini-transcribe",
-  "url": "https://developers.openai.com/api/docs/models/gpt-4o-mini-transcribe"
+  "url": "https://developers.openai.com/api/docs/models/gpt-4o-mini-transcribe",
+  "org": "OpenAI",
+  "model_type": "ASR",
+  "open_weights": false,
+  "architecture": "GPT-4o Mini ASR Model",
+  "params": "—"
 }

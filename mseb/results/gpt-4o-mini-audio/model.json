@@ -1,4 +1,9 @@
 {
   "name": "gpt-4o-mini-audio",
-  "url": "https://developers.openai.com/api/docs/models/gpt-4o-mini-audio-preview"
+  "url": "https://developers.openai.com/api/docs/models/gpt-4o-mini-audio-preview",
+  "org": "OpenAI",
+  "model_type": "LLM",
+  "open_weights": false,
+  "architecture": "GPT-4o Mini Native Audio-Text Transformer",
+  "params": "—"
 }

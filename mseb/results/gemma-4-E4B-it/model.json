@@ -1,4 +1,9 @@
 {
   "name": "gemma-4-E4B-it",
-  "url": "https://huggingface.co/google/gemma-4-E4B-it"
+  "url": "https://huggingface.co/google/gemma-4-E4B-it",
+  "org": "Google",
+  "model_type": "LLM",
+  "open_weights": true,
+  "architecture": "Gemma 4 E4B Native Audio-Text-Image Transformer",
+  "params": "4B"
 }

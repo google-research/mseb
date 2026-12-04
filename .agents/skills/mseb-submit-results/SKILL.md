@@ -54,12 +54,19 @@ truth that replicates to GitHub Pages and the Hugging Face Space
    Move the partitioned `<TaskName>.jsonl` files into
    `mseb/results/<model-slug>/` (or
    `mseb/results/<model-slug>/asr=<asr-model>/`).
-3. Create `mseb/results/<model-slug>/model.json` with the public display name
-   and model card / paper URL:
+3. Create `mseb/results/<model-slug>/model.json` with the public display name,
+   model card / paper URL, and leaderboard facet metadata (`model_type` must be
+   one of `"LLM"`, `"Embedding"`, `"ASR-AST"`, `"ASR"`, and `"params"` uses
+   `"—"` when undisclosed):
    ```json
    {
      "name": "my-model-v1",
-     "url": "https://huggingface.co/my-org/my-model-v1"
+     "url": "https://huggingface.co/my-org/my-model-v1",
+     "org": "MyOrg",
+     "model_type": "Embedding",
+     "open_weights": true,
+     "architecture": "My Model Architecture",
+     "params": "1.2B"
    }
    ```
 

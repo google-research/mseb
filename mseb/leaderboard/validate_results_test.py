@@ -63,6 +63,22 @@ def _make_record(
   }
 
 
+def _make_model_json_payload(
+    slug: str = 'test-asr-v1', **overrides: object
+) -> dict[str, object]:
+  payload: dict[str, object] = {
+      'name': slug,
+      'url': f'https://example.com/{slug}',
+      'org': 'ExampleOrg',
+      'model_type': 'ASR',
+      'open_weights': False,
+      'architecture': 'Example Audio Transformer',
+      'params': '—',
+  }
+  payload.update(overrides)
+  return payload
+
+
 def _write_model_submission(
     results_dir: pathlib.Path,
     slug: str,
@@ -79,7 +95,7 @@ def _write_model_submission(
     payload = (
         model_json_payload
         if model_json_payload is not None
-        else {'name': slug, 'url': f'https://example.com/{slug}'}
+        else _make_model_json_payload(slug)
     )
     (top_dir / 'model.json').write_text(json.dumps(payload), encoding='utf-8')
   target_dir = top_dir / sub_config if sub_config else top_dir
@@ -282,27 +298,89 @@ class ValidateResultsTest(parameterized.TestCase):
   @parameterized.named_parameters(
       ('missing_file', False, None),
       ('non_object', True, ['not', 'an', 'object']),
-      ('blank_name', True, {'name': '  ', 'url': 'https://example.com/m'}),
-      ('missing_scheme', True, {'name': 'm', 'url': 'huggingface.co/org/m'}),
-      ('url_with_space', True, {'name': 'm', 'url': 'https://example.com/a b'}),
-      ('malformed_ipv6', True, {'name': 'm', 'url': 'https://[::1'}),
-      ('hostless_netloc', True, {'name': 'm', 'url': 'https://:80/path'}),
+      ('blank_name', True, _make_model_json_payload('m', name='  ')),
+      (
+          'missing_scheme',
+          True,
+          _make_model_json_payload('m', url='huggingface.co/org/m'),
+      ),
+      (
+          'url_with_space',
+          True,
+          _make_model_json_payload('m', url='https://example.com/a b'),
+      ),
+      (
+          'malformed_ipv6',
+          True,
+          _make_model_json_payload('m', url='https://[::1'),
+      ),
+      (
+          'hostless_netloc',
+          True,
+          _make_model_json_payload('m', url='https://:80/path'),
+      ),
       (
           'embedded_userinfo',
           True,
-          {'name': 'm', 'url': 'https://user:pass@example.com/m'},
+          _make_model_json_payload('m', url='https://user:pass@example.com/m'),
       ),
       (
           'markdown_breakout',
           True,
-          {'name': 'm', 'url': 'https://example.com/m)injected'},
+          _make_model_json_payload('m', url='https://example.com/m)injected'),
       ),
       (
           'html_angle',
           True,
-          {'name': 'm', 'url': 'https://example.com/<script>'},
+          _make_model_json_payload('m', url='https://example.com/<script>'),
       ),
-      ('control_char', True, {'name': 'm', 'url': 'https://example.com/\x01'}),
+      (
+          'control_char',
+          True,
+          _make_model_json_payload('m', url='https://example.com/\x01'),
+      ),
+      ('blank_org', True, _make_model_json_payload('m', org='  ')),
+      ('blank_model_type', True, _make_model_json_payload('m', model_type='')),
+      (
+          'invalid_model_type',
+          True,
+          _make_model_json_payload('m', model_type='UnknownType'),
+      ),
+      (
+          'string_open_weights',
+          True,
+          _make_model_json_payload('m', open_weights='true'),
+      ),
+      (
+          'missing_open_weights',
+          True,
+          {
+              k: v
+              for k, v in _make_model_json_payload('m').items()
+              if k != 'open_weights'
+          },
+      ),
+      (
+          'blank_architecture',
+          True,
+          _make_model_json_payload('m', architecture='  '),
+      ),
+      ('blank_params', True, _make_model_json_payload('m', params='')),
+      (
+          'org_markdown_injection',
+          True,
+          _make_model_json_payload('m', org='[Evil](https://evil.example)'),
+      ),
+      (
+          'architecture_html_injection',
+          True,
+          _make_model_json_payload('m', architecture='Model <script>'),
+      ),
+      (
+          'params_newline_injection',
+          True,
+          _make_model_json_payload('m', params='7B\n<img src=x>'),
+      ),
   )
   def test_invalid_model_json_reports_error(
       self, include_model_json: bool, payload: object | None
@@ -429,7 +507,9 @@ class ValidateResultsTest(parameterized.TestCase):
     placeholder = results_dir / 'placeholder-model'
     placeholder.mkdir()
     (placeholder / 'model.json').write_text(
-        json.dumps({'name': 'placeholder', 'url': 'https://example.com/p'}),
+        json.dumps(
+            _make_model_json_payload('placeholder', url='https://example.com/p')
+        ),
         encoding='utf-8',
     )
 

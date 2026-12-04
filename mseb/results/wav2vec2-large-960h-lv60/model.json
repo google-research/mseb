@@ -1,4 +1,9 @@
 {
   "name": "wav2vec2-large-960h-lv60",
-  "url": "https://huggingface.co/facebook/wav2vec2-large-960h-lv60"
+  "url": "https://huggingface.co/facebook/wav2vec2-large-960h-lv60",
+  "org": "Meta",
+  "model_type": "Embedding",
+  "open_weights": true,
+  "architecture": "Wav2Vec 2.0 Large Speech Encoder",
+  "params": "317M"
 }

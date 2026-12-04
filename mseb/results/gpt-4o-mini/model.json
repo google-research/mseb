@@ -1,4 +1,9 @@
 {
   "name": "gpt-4o-mini",
-  "url": "https://platform.openai.com/docs/models/gpt-4o-mini"
+  "url": "https://platform.openai.com/docs/models/gpt-4o-mini",
+  "org": "OpenAI",
+  "model_type": "LLM",
+  "open_weights": false,
+  "architecture": "GPT-4o Mini Multimodal Transformer",
+  "params": "—"
 }

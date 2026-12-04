@@ -1,4 +1,9 @@
 {
   "name": "gemini-2.5-flash-lite",
-  "url": "https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-2-5-Flash-Lite-Model-Card.pdf"
+  "url": "https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-2-5-Flash-Lite-Model-Card.pdf",
+  "org": "Google",
+  "model_type": "LLM",
+  "open_weights": false,
+  "architecture": "Lightweight Multimodal Audio-Text Transformer",
+  "params": "—"
 }

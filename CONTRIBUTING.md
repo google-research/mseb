@@ -38,10 +38,24 @@ To add or update a model on the
    (`pip install -e .`) using `run_task`, and confirm every `.jsonl` output
    parses cleanly with any emitted error-rate metrics (`NoResultRate`,
    `MissingResultRate`, `InvalidResultRate`) equal to `0.0`.
-2. Place `model.json` (`{"name": "<Display Name>", "url": "<Model Card URL>"}`)
-   at `mseb/results/<model-slug>/model.json`, and place per-task
-   `<TaskName>.jsonl` files under `mseb/results/<model-slug>/` (or
-   `mseb/results/<model-slug>/asr=<asr-model>/` for ASR-cascade runs).
+2. Place `model.json` at `mseb/results/<model-slug>/model.json` with model
+   metadata (`name`, `url`, `org`, `model_type`, `open_weights`,
+   `architecture`, `params`, using `"\u2014"` for undisclosed `params`), and
+   place per-task `<TaskName>.jsonl` files under
+   `mseb/results/<model-slug>/` (or
+   `mseb/results/<model-slug>/asr=<asr-model>/` for ASR-cascade runs):
+
+   ```json
+   {
+     "name": "<Display Name>",
+     "url": "<Model Card URL>",
+     "org": "<Organization>",
+     "model_type": "LLM",
+     "open_weights": false,
+     "architecture": "<Architecture>",
+     "params": "1.2B"
+   }
+   ```
 3. Verify your entry loads cleanly with the leaderboard validator:
 
    ```bash

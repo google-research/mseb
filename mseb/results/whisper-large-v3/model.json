@@ -1,4 +1,9 @@
 {
   "name": "whisper-large-v3",
-  "url": "https://huggingface.co/openai/whisper-large-v3"
+  "url": "https://huggingface.co/openai/whisper-large-v3",
+  "org": "OpenAI",
+  "model_type": "ASR-AST",
+  "open_weights": true,
+  "architecture": "Whisper Large v3 Multilingual ASR",
+  "params": "1.55B"
 }

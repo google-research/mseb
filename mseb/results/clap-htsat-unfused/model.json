@@ -1,4 +1,9 @@
 {
   "name": "clap-htsat-unfused",
-  "url": "https://huggingface.co/laion/clap-htsat-unfused"
+  "url": "https://huggingface.co/laion/clap-htsat-unfused",
+  "org": "LAION",
+  "model_type": "Embedding",
+  "open_weights": true,
+  "architecture": "HTSAT + RoBERTa Dual Encoder",
+  "params": "153M"
 }

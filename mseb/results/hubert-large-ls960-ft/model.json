@@ -1,4 +1,9 @@
 {
   "name": "hubert-large-ls960-ft",
-  "url": "https://huggingface.co/facebook/hubert-large-ls960-ft"
+  "url": "https://huggingface.co/facebook/hubert-large-ls960-ft",
+  "org": "Meta",
+  "model_type": "Embedding",
+  "open_weights": true,
+  "architecture": "HuBERT Large Self-Supervised Speech Encoder",
+  "params": "316M"
 }

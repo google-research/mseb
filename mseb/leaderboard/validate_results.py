@@ -53,6 +53,7 @@ _HIDDEN_DISPLAY_COLUMNS = frozenset(
     {'entry_id', 'top_model', 'sub_config', 'url'}
 )
 _UNSAFE_URL_CHARS = frozenset('"\'<>`\\()')
+_UNSAFE_DISPLAY_CHARS = frozenset('<>[]`\\')
 _DEFAULT_MAX_WARNINGS = 20
 
 _MODEL = flags.DEFINE_string(
@@ -153,6 +154,13 @@ def _is_non_empty_str(value: object) -> TypeGuard[str]:
   return isinstance(value, str) and bool(value.strip())
 
 
+def _has_unsafe_display_chars(value: str) -> bool:
+  return any(
+      ord(ch) < 0x20 or ord(ch) == 0x7F or ch in _UNSAFE_DISPLAY_CHARS
+      for ch in value
+  )
+
+
 def _is_finite_number(value: object) -> TypeGuard[int | float]:
   return (
       isinstance(value, (int, float))
@@ -217,6 +225,30 @@ def _validate_model_json_payload(
     errors.append(
         f"Invalid 'url' field in {source}: expected a safe http:// or https://"
         f' URL with a valid host, got {url!r}.'
+    )
+  for field in ('org', 'architecture', 'params'):
+    val = payload.get(field)
+    if not _is_non_empty_str(val):
+      errors.append(f"Missing or empty '{field}' field in {source}.")
+    elif _has_unsafe_display_chars(val):
+      errors.append(
+          f"Invalid '{field}' field in {source}: control characters and"
+          ' HTML/Markdown markup characters (<, >, [, ], `, \\) are not'
+          ' allowed.'
+      )
+  model_type = payload.get('model_type')
+  if not _is_non_empty_str(model_type):
+    errors.append(f"Missing or empty 'model_type' field in {source}.")
+  elif model_type not in config.MODEL_TYPE_OPTIONS:
+    allowed_types = ', '.join(config.MODEL_TYPE_OPTIONS)
+    errors.append(
+        f"Invalid 'model_type' field in {source}: expected one of"
+        f' [{allowed_types}], got {model_type!r}.'
+    )
+  if not isinstance(payload.get('open_weights'), bool):
+    errors.append(
+        f"Missing or invalid 'open_weights' field in {source}: expected a"
+        ' boolean.'
     )
   return tuple(errors)
 

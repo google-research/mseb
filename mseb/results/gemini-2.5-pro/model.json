@@ -1,4 +1,9 @@
 {
   "name": "gemini-2.5-pro",
-  "url": "https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-2-5-Pro-Model-Card.pdf"
+  "url": "https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-2-5-Pro-Model-Card.pdf",
+  "org": "Google",
+  "model_type": "LLM",
+  "open_weights": false,
+  "architecture": "Frontier Multimodal Transformer",
+  "params": "—"
 }

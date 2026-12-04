@@ -652,170 +652,6 @@ ORGANIZATIONS_ORDER: List[str] = [
     "Baseline",
 ]
 
-BASE_MODEL_METADATA: Dict[str, Dict[str, object]] = {
-    "clap-htsat-unfused": {
-        "org": "LAION",
-        "model_type": "Embedding",
-        "open_weights": True,
-        "architecture": "HTSAT + RoBERTa Dual Encoder",
-        "params": "153M",
-    },
-    "gecko": {
-        "org": "Google",
-        "model_type": "Embedding",
-        "open_weights": False,
-        "architecture": "Cascaded ASR + Gecko Text Embedding",
-        "params": "1.2B",
-    },
-    "gemini-2.5-flash": {
-        "org": "Google",
-        "model_type": "LLM",
-        "open_weights": False,
-        "architecture": "Multimodal Native Audio-Text Transformer",
-        "params": "—",
-    },
-    "gemini-2.5-flash-lite": {
-        "org": "Google",
-        "model_type": "LLM",
-        "open_weights": False,
-        "architecture": "Lightweight Multimodal Audio-Text Transformer",
-        "params": "—",
-    },
-    "gemini-2.5-pro": {
-        "org": "Google",
-        "model_type": "LLM",
-        "open_weights": False,
-        "architecture": "Frontier Multimodal Transformer",
-        "params": "—",
-    },
-    "gemini-3-flash-preview": {
-        "org": "Google",
-        "model_type": "LLM",
-        "open_weights": False,
-        "architecture": "Next-Gen Multimodal Native Audio-Text Model",
-        "params": "—",
-    },
-    "gemini-embedding-001": {
-        "org": "Google",
-        "model_type": "Embedding",
-        "open_weights": False,
-        "architecture": "Cascaded ASR + Gemini Dense Embedding",
-        "params": "—",
-    },
-    "gemini-embedding-2": {
-        "org": "Google",
-        "model_type": "Embedding",
-        "open_weights": False,
-        "architecture": "Native Multimodal Audio-Text-Image Embedding",
-        "params": "—",
-    },
-    "gemma-3-27b-it": {
-        "org": "Google",
-        "model_type": "LLM",
-        "open_weights": True,
-        "architecture": "Gemma 3 27B Instruction-Tuned Transformer",
-        "params": "27B",
-    },
-    "gemma-4-E2B-it": {
-        "org": "Google",
-        "model_type": "LLM",
-        "open_weights": True,
-        "architecture": "Gemma 4 E2B Native Audio-Text-Image Transformer",
-        "params": "2B",
-    },
-    "gemma-4-E4B-it": {
-        "org": "Google",
-        "model_type": "LLM",
-        "open_weights": True,
-        "architecture": "Gemma 4 E4B Native Audio-Text-Image Transformer",
-        "params": "4B",
-    },
-    "gpt-4o-mini": {
-        "org": "OpenAI",
-        "model_type": "LLM",
-        "open_weights": False,
-        "architecture": "GPT-4o Mini Multimodal Transformer",
-        "params": "—",
-    },
-    "gpt-4o-mini-audio": {
-        "org": "OpenAI",
-        "model_type": "LLM",
-        "open_weights": False,
-        "architecture": "GPT-4o Mini Native Audio-Text Transformer",
-        "params": "—",
-    },
-    "gpt-4o-mini-transcribe": {
-        "org": "OpenAI",
-        "model_type": "ASR",
-        "open_weights": False,
-        "architecture": "GPT-4o Mini ASR Model",
-        "params": "—",
-    },
-    "gpt-4o-transcribe": {
-        "org": "OpenAI",
-        "model_type": "ASR",
-        "open_weights": False,
-        "architecture": "GPT-4o ASR Model",
-        "params": "—",
-    },
-    "gpt-transcribe": {
-        "org": "OpenAI",
-        "model_type": "ASR",
-        "open_weights": False,
-        "architecture": "GPT ASR Model",
-        "params": "—",
-    },
-    "hubert-large-ls960-ft": {
-        "org": "Meta",
-        "model_type": "Embedding",
-        "open_weights": True,
-        "architecture": "HuBERT Large Self-Supervised Speech Encoder",
-        "params": "316M",
-    },
-    "LCO-Embedding-Omni-3B-2605": {
-        "org": "Alibaba",
-        "model_type": "Embedding",
-        "open_weights": True,
-        "architecture": "Qwen2.5-Omni-3B Audio-Text-Image Thinker",
-        "params": "4.7B",
-    },
-    "perch": {
-        "org": "Google",
-        "model_type": "Embedding",
-        "open_weights": True,
-        "architecture": "EfficientNet-B1 Bioacoustics Encoder",
-        "params": "80M",
-    },
-    "raw-spectrogram": {
-        "org": "Baseline",
-        "model_type": "Embedding",
-        "open_weights": True,
-        "architecture": "Raw Log-Mel / STFT Spectrogram Baseline",
-        "params": "0M",
-    },
-    "scribe-v2": {
-        "org": "ElevenLabs",
-        "model_type": "ASR",
-        "open_weights": False,
-        "architecture": "ElevenLabs Scribe v2 Multilingual ASR",
-        "params": "—",
-    },
-    "wav2vec2-large-960h-lv60": {
-        "org": "Meta",
-        "model_type": "Embedding",
-        "open_weights": True,
-        "architecture": "Wav2Vec 2.0 Large Speech Encoder",
-        "params": "317M",
-    },
-    "whisper-large-v3": {
-        "org": "OpenAI",
-        "model_type": "ASR-AST",
-        "open_weights": True,
-        "architecture": "Whisper Large v3 Multilingual ASR",
-        "params": "1.55B",
-    },
-}
-
 
 def _infer_model_type(top_model: str) -> str:
   """Infers canonical model type (LLM, Embedding, ASR-AST, ASR) from name."""
@@ -845,6 +681,11 @@ def _infer_model_type(top_model: str) -> str:
   return "Embedding"
 
 
+def _clean_str_field(value: object) -> str:
+  """Returns stripped string value, or empty string for None/whitespace."""
+  return str(value).strip() if value is not None else ""
+
+
 def get_model_facet_info(
     top_model: str,
     sub_config: Optional[str] = None,
@@ -852,25 +693,22 @@ def get_model_facet_info(
 ) -> Dict[str, object]:
   """Returns canonical organization, type, openness, and architecture metadata."""
   meta = dict(metadata or {})
-  known = dict(BASE_MODEL_METADATA.get(top_model, {}))
-  org = str(
-      meta.get("org") or meta.get("provider") or known.get("org") or "Other"
+  org = (
+      _clean_str_field(meta.get("org"))
+      or _clean_str_field(meta.get("provider"))
+      or "Other"
   )
   if org.lower() in ("lco-embedding", "lco") or (
       org == "Other" and "lco-embedding" in top_model.lower()
   ):
     org = "Alibaba"
-  model_type = str(
-      meta.get("model_type")
-      or known.get("model_type")
-      or _infer_model_type(top_model)
+  model_type = _clean_str_field(meta.get("model_type")) or _infer_model_type(
+      top_model
   )
-  if "open_weights" in meta:
-    open_weights = bool(meta["open_weights"])
-  elif "open_weights" in known:
-    open_weights = bool(known["open_weights"])
-  else:
-    open_weights = False
+  raw_open_weights = meta.get("open_weights")
+  open_weights = (
+      raw_open_weights if isinstance(raw_open_weights, bool) else False
+  )
   sub = (sub_config or "").strip()
   is_asr_truth = "asr=truth" in sub.lower()
   return {
@@ -878,12 +716,11 @@ def get_model_facet_info(
       "model_type": model_type,
       "open_weights": open_weights,
       "weight_label": "Open Weight" if open_weights else "Closed Weight",
-      "architecture": str(
-          meta.get("architecture")
-          or known.get("architecture")
+      "architecture": (
+          _clean_str_field(meta.get("architecture"))
           or "Audio / Multimodal Model"
       ),
-      "params": str(meta.get("params") or known.get("params") or "—"),
+      "params": _clean_str_field(meta.get("params")) or "—",
       "is_asr_truth": is_asr_truth,
   }
 

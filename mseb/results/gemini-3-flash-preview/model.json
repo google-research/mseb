@@ -1,4 +1,9 @@
 {
   "name": "gemini-3-flash-preview",
-  "url": "https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-Flash-Model-Card.pdf"
+  "url": "https://storage.googleapis.com/deepmind-media/Model-Cards/Gemini-3-Flash-Model-Card.pdf",
+  "org": "Google",
+  "model_type": "LLM",
+  "open_weights": false,
+  "architecture": "Next-Gen Multimodal Native Audio-Text Model",
+  "params": "—"
 }

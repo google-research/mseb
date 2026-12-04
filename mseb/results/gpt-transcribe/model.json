@@ -1,4 +1,9 @@
 {
   "name": "gpt-transcribe",
-  "url": "https://developers.openai.com/api/docs/models/gpt-transcribe"
+  "url": "https://developers.openai.com/api/docs/models/gpt-transcribe",
+  "org": "OpenAI",
+  "model_type": "ASR",
+  "open_weights": false,
+  "architecture": "GPT ASR Model",
+  "params": "—"
 }

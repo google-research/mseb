@@ -1,4 +1,9 @@
 {
   "name": "raw-spectrogram",
-  "url": "https://en.wikipedia.org/wiki/Spectrogram"
+  "url": "https://en.wikipedia.org/wiki/Spectrogram",
+  "org": "Baseline",
+  "model_type": "Embedding",
+  "open_weights": true,
+  "architecture": "Raw Log-Mel / STFT Spectrogram Baseline",
+  "params": "0M"
 }

@@ -1,4 +1,9 @@
 {
   "name": "gemma-3-27b-it",
-  "url": "https://huggingface.co/google/gemma-3-27b-it"
+  "url": "https://huggingface.co/google/gemma-3-27b-it",
+  "org": "Google",
+  "model_type": "LLM",
+  "open_weights": true,
+  "architecture": "Gemma 3 27B Instruction-Tuned Transformer",
+  "params": "27B"
 }

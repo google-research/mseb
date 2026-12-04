@@ -1,4 +1,9 @@
 {
   "name": "LCO-Embedding-Omni-3B-2605",
-  "url": "https://huggingface.co/LCO-Embedding/LCO-Embedding-Omni-3B-2605"
+  "url": "https://huggingface.co/LCO-Embedding/LCO-Embedding-Omni-3B-2605",
+  "org": "Alibaba",
+  "model_type": "Embedding",
+  "open_weights": true,
+  "architecture": "Qwen2.5-Omni-3B Audio-Text-Image Thinker",
+  "params": "4.7B"
 }

@@ -14,14 +14,16 @@
 
 import importlib
 import importlib.util
-
+import json
 import os
+import tempfile
 
 from absl.testing import absltest
 import pandas as pd
 from src import config
 from src.data import aggregator
 from src.data import models
+from src.data import parser
 from src.utils import formatting
 
 _HAS_GRADIO = importlib.util.find_spec("gradio") is not None
@@ -50,11 +52,13 @@ def _sample_record(
     score: float,
     domains: list[str] | None = None,
     fine_type: str = "SpeechTranscription",
+    metadata: dict[str, object] | None = None,
 ) -> models.EvaluationRecord:
   me = models.ModelEntry(
       entry_id=entry_id,
       top_model=top_model,
       sub_config=sub_config,
+      metadata=dict(metadata or {}),
   )
   tm = models.TaskMetadata(
       name=dataset_name,
@@ -103,6 +107,15 @@ class AggregatorTest(absltest.TestCase):
             ["en-US"],
             0.15,
             domains=["medical", "dictation", "long"],
+            metadata={
+                "org": "Google",
+                "model_type": "LLM",
+                "open_weights": True,
+                "architecture": (
+                    "Gemma 4 E4B Native Audio-Text-Image Transformer"
+                ),
+                "params": "4B",
+            },
         ),
         _sample_record(
             "gemini-2.5-flash/asr=truth",
@@ -113,6 +126,13 @@ class AggregatorTest(absltest.TestCase):
             ["en-US"],
             0.90,
             fine_type="SpeakerGenderClassification",
+            metadata={
+                "org": "Google",
+                "model_type": "LLM",
+                "open_weights": False,
+                "architecture": "Multimodal Native Audio-Text Transformer",
+                "params": "—",
+            },
         ),
         _sample_record(
             "gpt-4o-transcribe",
@@ -122,6 +142,13 @@ class AggregatorTest(absltest.TestCase):
             "AAEarnings22SpeechTranscription",
             ["en-US"],
             0.07,
+            metadata={
+                "org": "OpenAI",
+                "model_type": "ASR",
+                "open_weights": False,
+                "architecture": "GPT-4o ASR Model",
+                "params": "—",
+            },
         ),
     ]
     data = aggregator.build_leaderboard_tables(records=recs)
@@ -554,6 +581,11 @@ class AggregatorTest(absltest.TestCase):
             "LibriSpeechTestCleanSpeechTranscription",
             ["en-US"],
             0.15,
+            metadata={
+                "org": "Google",
+                "model_type": "LLM",
+                "open_weights": True,
+            },
         ),
         _sample_record(
             "gemma-4-E2B-it",
@@ -563,6 +595,11 @@ class AggregatorTest(absltest.TestCase):
             "FleursEnUsSpeechTranscription",
             ["en-US"],
             0.18,
+            metadata={
+                "org": "Google",
+                "model_type": "LLM",
+                "open_weights": True,
+            },
         ),
         _sample_record(
             "scribe-v2",
@@ -572,6 +609,11 @@ class AggregatorTest(absltest.TestCase):
             "LibriSpeechTestCleanSpeechTranscription",
             ["en-US"],
             0.06,
+            metadata={
+                "org": "ElevenLabs",
+                "model_type": "ASR",
+                "open_weights": False,
+            },
         ),
     ]
     data = aggregator.build_leaderboard_tables(records=recs)
@@ -698,6 +740,79 @@ class AggregatorTest(absltest.TestCase):
     self.assertEqual(list(exported.columns), ["Rank", "Model", "Average ⬆️"])
     for p in csv_paths:
       self.assertTrue(os.path.exists(p))
+
+  def test_model_json_metadata_flows_to_models_catalog(self):
+    with tempfile.TemporaryDirectory() as tmpdir:
+      model_dir = os.path.join(tmpdir, "custom-audio-model")
+      os.makedirs(model_dir)
+      with open(
+          os.path.join(model_dir, "model.json"), "w", encoding="utf-8"
+      ) as f:
+        json.dump(
+            {
+                "name": "Custom Audio Model",
+                "url": "https://example.com/custom-audio",
+                "org": "CustomOrg",
+                "model_type": "LLM",
+                "open_weights": True,
+                "architecture": "Custom Native Audio Transformer",
+                "params": "7B",
+            },
+            f,
+        )
+      with open(
+          os.path.join(model_dir, "SVQEnUsSpanInLangReasoning.jsonl"),
+          "w",
+          encoding="utf-8",
+      ) as f:
+        json.dump(
+            {
+                "name": "custom-audio-model",
+                "sub_task_name": "span_reasoning",
+                "task_metadata": {
+                    "name": "SVQEnUsSpanInLangReasoning",
+                    "type": "SpanInLangReasoning",
+                    "main_score": "GmeanF1",
+                    "eval_langs": ["en-US"],
+                },
+                "scores": [{"metric": "GmeanF1", "value": 0.75}],
+            },
+            f,
+        )
+        f.write("\n")
+
+      data = aggregator.build_leaderboard_tables(results_dir=tmpdir)
+      views = aggregator.compute_filtered_views(
+          data,
+          selected_orgs=["CustomOrg"],
+          selected_model_types=["LLM"],
+          weight_filter="Open Weight",
+      )
+      models_df = views["models_df"]
+      self.assertLen(models_df, 1)
+      row = models_df.iloc[0]
+      self.assertEqual(row["Organization"], "CustomOrg")
+      self.assertEqual(row["Type"], "LLM")
+      self.assertEqual(row["Weights"], "Open Weight")
+      self.assertEqual(row["Architecture"], "Custom Native Audio Transformer")
+      self.assertEqual(row["Params"], "7B")
+
+      # Unvalidated whitespace-only or string open_weights fall back safely.
+      facet = config.get_model_facet_info(
+          "custom-audio-model",
+          metadata={
+              "org": "  MyOrg  ",
+              "model_type": "  ",
+              "open_weights": "false",
+              "architecture": "   ",
+              "params": "",
+          },
+      )
+      self.assertEqual(facet["org"], "MyOrg")
+      self.assertEqual(facet["model_type"], "Embedding")
+      self.assertFalse(facet["open_weights"])
+      self.assertEqual(facet["architecture"], "Audio / Multimodal Model")
+      self.assertEqual(facet["params"], "—")
 
 
 if __name__ == "__main__":
