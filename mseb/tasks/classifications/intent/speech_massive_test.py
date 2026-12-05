@@ -261,6 +261,15 @@ class DebugClassesTest(absltest.TestCase):
       examples = list(task.examples('intent_classification'))
       self.assertLessEqual(len(examples), 2)
 
+  def test_multimodal_inputs_beam_passes_locale_and_size(self):
+    _setup_testdata(self)
+    task = speech_massive_intent.SpeechMassiveDeDeIntentClassificationDebug()
+    with mock.patch.object(
+        task.speech_massive_dataset, 'get_task_sounds_beam', autospec=True
+    ) as mock_beam:
+      task.multimodal_inputs_beam()
+      mock_beam.assert_called_once_with(locale='de_de', size='debug')
+
 
 if __name__ == '__main__':
   absltest.main()
