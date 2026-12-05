@@ -65,7 +65,7 @@ class SVQClustering(clustering.ClusteringTask):
   def multimodal_inputs_beam(self):
     locale_pattern = '*' if self.locale is None else self.locale
     return self.svq_dataset.get_task_sounds_beam(
-        f'utts_{locale_pattern}_*', locale=self.locale
+        f'utts_{locale_pattern}_*', locale=self.locale, size=self.size
     )
 
   def examples(

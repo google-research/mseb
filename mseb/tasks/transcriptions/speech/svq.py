@@ -123,7 +123,7 @@ class SVQSpeechTranscription(TranscriptionTask):
 
   def multimodal_inputs_beam(self):
     return self.svq_dataset.get_task_sounds_beam(
-        f'utts_{self.locale}_*', locale=self.locale
+        f'utts_{self.locale}_*', locale=self.locale, size=self.size
     )
 
   def examples(self, sub_task: str) -> Iterable[TranscriptTruth]:

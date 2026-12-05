@@ -286,6 +286,18 @@ class BaseClassTest(absltest.TestCase):
     self.assertIn("speech_transcription:traffic_noise", task.sub_tasks)
     self.assertIn("speech_transcription:background_speech", task.sub_tasks)
 
+  def test_multimodal_inputs_beam_passes_locale_and_size(self):
+    task = getattr(svq, "SVQEnUsSpeechTranscriptionDebug")(
+        base_path="/tmp/svq"
+    )
+    with mock.patch.object(
+        task.svq_dataset, "get_task_sounds_beam", autospec=True
+    ) as mock_beam:
+      task.multimodal_inputs_beam()
+      mock_beam.assert_called_once_with(
+          "utts_en_us_*", locale="en_us", size="debug"
+      )
+
 
 if __name__ == "__main__":
   absltest.main()
