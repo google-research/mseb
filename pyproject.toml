@@ -47,6 +47,7 @@ dependencies = [
     "tqdm",
     "transformers",
     "torch",
+    "torchvision",
 ]
 
 # `version` is automatically set by flit to use `mseb.__version__`
