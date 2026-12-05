@@ -267,8 +267,24 @@ class SpeechMassiveDataset(base.MsebDataset):
       return self._load_data(with_audio=True)
     return self._data
 
-  def get_task_data_beam(self, task_name: str | None = None) -> beam.PTransform:
-    """Loads the task data with audio for the given task name with beam."""
+  def get_task_data_beam(
+      self, task_name: str | None = None, size: str | None = None
+  ) -> beam.PTransform:
+    """Loads the task data with audio for the given task name with beam.
+
+    Args:
+      task_name: Unused task name kept for interface compatibility.
+      size: Optional size split name (`'debug'` or `'compact'`) to filter rows
+        by before decoding audio. `None` disables size filtering.
+
+    Returns:
+      A Beam PTransform yielding task records with `"sound"` populated.
+
+    Raises:
+      ValueError: If `size` is not a supported SpeechMassive size split.
+    """
+    if size is not None:
+      _get_size_filter(size)
     return ReadTaskData(
         filename=self.filename,
         base_path=self.base_path,
@@ -276,15 +292,32 @@ class SpeechMassiveDataset(base.MsebDataset):
         streaming=self.streaming,
         token=self.token,
         files=self._get_files(),
+        size=size,
     )
 
   def get_task_sounds_beam(
-      self, task_name: str | None = None, locale: str | None = None
+      self,
+      task_name: str | None = None,
+      locale: str | None = None,
+      size: str | None = None,
   ) -> beam.PTransform:
-    """Loads the task data with audio for the given task name with beam."""
-    transform = self.get_task_data_beam(task_name) | "TakeSound" >> beam.Map(
-        lambda x: x["sound"]
-    )
+    """Loads the task sounds with audio for the given task name with beam.
+
+    Args:
+      task_name: Unused task name kept for interface compatibility.
+      locale: Optional locale tag (e.g., `'de_de'`) to filter sounds by.
+      size: Optional size split name (`'debug'` or `'compact'`) to filter rows
+        by before decoding audio. `None` disables size filtering.
+
+    Returns:
+      A Beam PTransform yielding `types.Sound` objects.
+
+    Raises:
+      ValueError: If `size` is not a supported SpeechMassive size split.
+    """
+    transform = self.get_task_data_beam(
+        task_name, size=size
+    ) | "TakeSound" >> beam.Map(lambda x: x["sound"])
 
     if locale:
       transform = transform | f"FilterSoundsByLocale_{locale}" >> beam.Filter(
@@ -294,11 +327,24 @@ class SpeechMassiveDataset(base.MsebDataset):
     return transform
 
 
+def _get_size_filter(size: str):
+  """Returns the membership predicate for a supported SpeechMassive size."""
+  filters = {
+      "debug": is_member_of_debug,
+      "compact": is_member_of_compact,
+  }
+  size_fn = filters.get(size)
+  if size_fn is None:
+    raise ValueError(f"Unknown SpeechMassive size: {size!r}")
+  return size_fn
+
+
 class _LoadFileFn(beam.DoFn):
   """Loads audio and features for a single file."""
 
-  def __init__(self, kwargs: dict[str, Any]):
+  def __init__(self, kwargs: dict[str, Any], size: str | None = None):
     self.kwargs = kwargs
+    self.size = size
 
   def process(self, filename: str):
     streaming = self.kwargs.get("streaming", False)
@@ -309,6 +355,12 @@ class _LoadFileFn(beam.DoFn):
       df = utils.read_hf_parquet(repo_id, filename, token=token)
     else:
       df = pd.read_parquet(filename)
+
+    if self.size is not None:
+      size_fn = _get_size_filter(self.size)
+      df = df[df["id"].map(size_fn)].copy()
+      if df.empty:
+        return
 
     def _wav_bytes_to_waveform(x):
       if "bytes" in x:
@@ -337,7 +389,25 @@ class ReadTaskData(beam.PTransform):
       streaming: bool,
       token: str | None,
       files: list[str],
+      size: str | None = None,
   ):
+    """Initializes the ReadTaskData transform.
+
+    Args:
+      filename: The file name pattern relative to `base_path`.
+      base_path: Root directory containing the dataset.
+      repo_id: Hugging Face repository ID when streaming.
+      streaming: Whether to stream Parquet files from Hugging Face.
+      token: Optional Hugging Face auth token.
+      files: Resolved list of Parquet file paths to read.
+      size: Optional size split name (`'debug'` or `'compact'`) to filter rows
+        by before decoding audio. `None` disables size filtering.
+
+    Raises:
+      ValueError: If `size` is not a supported SpeechMassive size split.
+    """
+    if size is not None:
+      _get_size_filter(size)
     self._kwargs = {
         "filename": filename,
         "base_path": base_path,
@@ -346,12 +416,13 @@ class ReadTaskData(beam.PTransform):
         "token": token,
     }
     self._files = files
+    self._size = size
 
   def expand(self, pcoll: beam.PCollection) -> beam.PCollection:
     return (
         pcoll
         | "CreateFiles" >> beam.Create(self._files)
-        | "LoadFiles" >> beam.ParDo(_LoadFileFn(self._kwargs))
+        | "LoadFiles" >> beam.ParDo(_LoadFileFn(self._kwargs, size=self._size))
     )
 
 
