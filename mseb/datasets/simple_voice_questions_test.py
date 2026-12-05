@@ -522,6 +522,70 @@ class SimpleVoiceQuestionsBeamTest(absltest.TestCase):
         ],
     )
 
+  def test_get_task_sounds_beam_filters_by_size(self):
+    testdata_path = os.path.join(
+        pathlib.Path(os.path.abspath(__file__)).parent.parent, "testdata"
+    )
+    temp_dir = self.create_tempdir().full_path
+    with open(os.path.join(testdata_path, "roses-are.wav"), "rb") as f_wav:
+      real_wav = f_wav.read()
+    pq.write_table(
+        pa.Table.from_pandas(
+            pd.DataFrame({
+                "utt_id": ["utt_debug", "utt_non_debug"],
+                "locale": ["en_us", "en_us"],
+                "speaker_id": ["s1", "s2"],
+                "speaker_age": [25, 30],
+                "speaker_gender": ["Female", "Male"],
+                "text": ["hello debug", "hello other"],
+                "span_context_id_in_lang": [
+                    None,
+                    "english-9999999999999999999-0",
+                ],
+                "passage_id_in_lang": [
+                    "english-1023841985531689286-0",
+                    "english-9999999999999999999-0",
+                ],
+                "waveform": [real_wav, b"not-decoded-if-filtered"],
+            })
+        ),
+        os.path.join(temp_dir, "parquet_size_task.parquet"),
+    )
+    dataset = svq.SimpleVoiceQuestionsDataset(base_path=temp_dir)
+    with test_pipeline.TestPipeline() as p:
+      sounds = p | dataset.get_task_sounds_beam(
+          "parquet_size_task", locale="en_us", size="debug"
+      )
+      beam_testing_util.assert_that(
+          sounds | beam.Map(lambda s: s.context.id),
+          beam_testing_util.equal_to(["utt_debug"]),
+      )
+
+  def test_get_task_sounds_beam_unknown_size_raises(self):
+    temp_dir = self.create_tempdir().full_path
+    dataset = svq.SimpleVoiceQuestionsDataset(base_path=temp_dir)
+    with self.assertRaisesRegex(ValueError, "Unknown SVQ size"):
+      dataset.get_task_sounds_beam("parquet_size_task", size="unknown")
+
+  def test_read_parquet_records_missing_size_columns_raises(self):
+    temp_dir = self.create_tempdir().full_path
+    parquet_path = os.path.join(temp_dir, "no_size_cols.parquet")
+    pq.write_table(
+        pa.Table.from_pandas(
+            pd.DataFrame({
+                "utt_id": ["utt_1"],
+                "locale": ["en_us"],
+                "waveform": [b"bytes"],
+            })
+        ),
+        parquet_path,
+    )
+    read_fn = svq._ReadParquetRecordsFn(
+        columns=svq._SOUND_COLUMNS, size="debug"
+    )
+    with self.assertRaisesRegex(ValueError, "No available columns for size"):
+      list(read_fn.process(parquet_path))
+
 
 class DebugAndCompactIdsTest(absltest.TestCase):
 
