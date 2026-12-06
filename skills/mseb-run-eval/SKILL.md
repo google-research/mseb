@@ -79,19 +79,19 @@ run_task \
 ## 3. Stage 2: Download Public Dataset & Run `Debug` Split (SVQ + Whisper)
 
 Ask the user before downloading large datasets or checkpoints. For Simple Voice
-Questions (`https://huggingface.co/datasets/google/svq`), you can download the
-English (`en_us`) and Finnish (`fi_fi`) `Debug`-track subsets plus shared
+Questions (`https://huggingface.co/datasets/google/mseb_svq`), you can download
+the English (`en_us`) and Finnish (`fi_fi`) `Debug`-track subsets plus shared
 retrieval/span index tables (~2 GB) to verify `Debug` tasks and `Size.DEBUG`
 tracks quickly, or omit `allow_patterns` for all 17 languages (`COMPACT` /
 `FULL` tracks). Optionally pass `revision='<commit-sha>'` (or print the
-resolved Hub commit SHA via `HfApi().dataset_info('google/svq').sha`) for
+resolved Hub commit SHA via `HfApi().dataset_info('google/mseb_svq').sha`) for
 reproducible benchmark runs:
 
 ```bash
 python -c "
 from huggingface_hub import snapshot_download
 snapshot_download(
-    repo_id='google/svq',
+    repo_id='google/mseb_svq',
     repo_type='dataset',
     local_dir='./data/svq',
     allow_patterns=[
