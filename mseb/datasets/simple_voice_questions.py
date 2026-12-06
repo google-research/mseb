@@ -95,7 +95,7 @@ class _UttLookup:
       base_path: str | None,
       utt_index_df: pd.DataFrame,
       streaming: bool = False,
-      repo_id: str = "google/svq",
+      repo_id: str = "google/mseb_svq",
   ):
     if not streaming and base_path is None:
       raise ValueError("base_path must be provided when streaming=False.")
@@ -294,7 +294,7 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
       base_path: str | None = None,
       split: str = "all",
       streaming: bool = False,
-      repo_id: str = "google/svq",
+      repo_id: str = "google/mseb_svq",
   ):
     """Initializes the SimpleVoiceQuestionsDataset.
 
@@ -373,7 +373,7 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
     return types.DatasetMetadata(
         name="Simple Voice Questions (SVQ)",
         description="A dataset for evaluating sound representations.",
-        homepage="https://huggingface.co/datasets/google/svq",
+        homepage="https://huggingface.co/datasets/google/mseb_svq",
         version=VERSION,
         license="CC BY 4.0",
         mseb_tasks=[

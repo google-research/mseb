@@ -254,7 +254,7 @@ class GeneratedClassMetadataTest(parameterized.TestCase):
     self.assertEqual(cls.metadata.type, 'DocumentInLangRetrieval')
     self.assertEqual(
         cls.metadata.reference,
-        'https://huggingface.co/datasets/google/svq',
+        'https://huggingface.co/datasets/google/mseb_svq',
     )
 
   @parameterized.parameters(

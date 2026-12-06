@@ -21,7 +21,7 @@ subsetting the real data.
 Prerequisite:
   You must first download the full SVQ dataset from Hugging Face:
   $ git lfs install
-  $ git clone https://huggingface.co/datasets/google/svq
+  $ git clone https://huggingface.co/datasets/google/mseb_svq
 
 How to run:
   Navigate to the directory containing this script and run:

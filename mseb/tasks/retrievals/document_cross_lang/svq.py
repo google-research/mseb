@@ -210,7 +210,7 @@ def _make_task_class(base_cls, locale, suffix, eval_lang, description):
           'metadata': types.TaskMetadata(
               name=class_name,
               description=description,
-              reference='https://huggingface.co/datasets/google/svq',
+              reference='https://huggingface.co/datasets/google/mseb_svq',
               documentation_file=(
                   'https://github.com/google-research/mseb/blob/main/docs/svq_retrieval.md'
               ),
@@ -223,7 +223,7 @@ def _make_task_class(base_cls, locale, suffix, eval_lang, description):
               revision='1.0.0',
               dataset=types.Dataset(
                   name='SVQ',
-                  path='https://huggingface.co/datasets/google/svq',
+                  path='https://huggingface.co/datasets/google/mseb_svq',
                   revision=svq.VERSION,
               ),
               scores=[retrieval_evaluator.mrr(), retrieval_evaluator.em()],
