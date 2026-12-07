@@ -1,0 +1,9 @@
+{
+  "name": "amazon-nova-2-multimodal-embeddings",
+  "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/nova-embed.html",
+  "org": "Amazon",
+  "model_type": "Embedding",
+  "open_weights": false,
+  "architecture": "Native Multimodal Audio-Text-Image-Video Embedding",
+  "params": "—"
+}
