@@ -1,0 +1,9 @@
+{
+  "name": "scribe-v3",
+  "url": "https://elevenlabs.io/docs/overview/models#scribe-v3",
+  "org": "ElevenLabs",
+  "model_type": "ASR",
+  "open_weights": false,
+  "architecture": "ElevenLabs Scribe v3 Multilingual ASR",
+  "params": "—"
+}
