@@ -1,0 +1,9 @@
+{
+  "name": "gemini-3.8-flash",
+  "url": "https://aistudio.google.com/docs/models/gemini-3.8-flash",
+  "org": "Google",
+  "model_type": "LLM",
+  "open_weights": false,
+  "architecture": "Gemini 3.8 Multimodal Native Audio-Text Model",
+  "params": "—"
+}
