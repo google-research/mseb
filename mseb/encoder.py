@@ -16,7 +16,7 @@
 
 import abc
 import dataclasses
-from typing import Mapping, Sequence, Type, final
+from typing import Any, Mapping, Sequence, Type, final
 
 import librosa
 from mseb import types
@@ -183,6 +183,16 @@ class CascadeEncoder(MultiModalEncoder):
     super().__init__()
     self._encoders = encoders
 
+  def __getstate__(self) -> dict[str, Any]:
+    state = self.__dict__.copy()
+    state["_is_setup"] = False
+    return state
+
+  @property
+  def sub_encoders(self) -> Sequence[MultiModalEncoder]:
+    """Returns the wrapped sequence of sub-encoders."""
+    return tuple(self._encoders)
+
   def set_task(self, task) -> None:
     """Propagates the current task to sub-encoders that support it."""
     for sub_encoder in self._encoders:
@@ -268,6 +278,16 @@ class CollectionEncoder(MultiModalEncoder):
   ):
     super().__init__()
     self._encoder_by_input_type = encoder_by_input_type
+
+  def __getstate__(self) -> dict[str, Any]:
+    state = self.__dict__.copy()
+    state["_is_setup"] = False
+    return state
+
+  @property
+  def sub_encoders(self) -> Sequence[MultiModalEncoder]:
+    """Returns the wrapped sub-encoders across all registered input types."""
+    return tuple(self._encoder_by_input_type.values())
 
   @final
   def _setup(self):

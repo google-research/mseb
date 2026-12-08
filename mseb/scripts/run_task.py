@@ -21,15 +21,18 @@ run_task \
     --dataset_basepath=/path/to/datasets
 """
 
+import time
 from typing import Type
 from absl import app
 from absl import flags
+from absl import logging
 from etils import epath
 from mseb import leaderboard
 from mseb import runner as runner_lib
 from mseb import task as task_lib
 from mseb import tasks
 from mseb.encoders import encoder_registry
+from mseb.encoders import litellm_embedding_encoder
 from mseb.encoders import registration  # pylint: disable=unused-import
 
 FLAGS = flags.FLAGS
@@ -82,15 +85,35 @@ def main_cli(argv):
   )
   task_cls: Type[task_lib.MSEBTask] = tasks.get_task_by_name(_TASK.value)
   task = task_cls()
-  task.setup(runner=runner)
-  results = leaderboard.run_benchmark(
-      encoder_name=encoder_name,
-      runner=runner,
-      task=task,
-      url=metadata.url,
-      base_model=metadata.base_model,
-      tags=list(metadata.tags),
-  )
+  start_time = time.perf_counter()
+  try:
+    task.setup(runner=runner)
+    results = leaderboard.run_benchmark(
+        encoder_name=encoder_name,
+        runner=runner,
+        task=task,
+        url=metadata.url,
+        base_model=metadata.base_model,
+        tags=list(metadata.tags),
+    )
+  finally:
+    elapsed_sec = time.perf_counter() - start_time
+    call_stats = litellm_embedding_encoder.get_call_stats(encoder)
+    if call_stats.total_calls > 0:
+      logging.info(
+          'LiteLLM call stats for task %s (%s): total_calls=%d,'
+          ' retried_calls=%d, failed_calls=%d, failed_items=%d,'
+          ' chunked_items=%d, elapsed_sec=%.2f, sec_per_call=%.3f',
+          _TASK.value,
+          encoder_name,
+          call_stats.total_calls,
+          call_stats.retried_calls,
+          call_stats.failed_calls,
+          call_stats.failed_items,
+          call_stats.chunked_items,
+          elapsed_sec,
+          elapsed_sec / call_stats.total_calls,
+      )
   if _RESULTS_JSONL.value:
     with epath.Path(_RESULTS_JSONL.value).open('w') as f:
       for result in results:
