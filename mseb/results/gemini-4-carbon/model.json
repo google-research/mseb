@@ -1,0 +1,9 @@
+{
+  "name": "gemini-4-carbon",
+  "url": "https://aistudio.google.com/docs/models/gemini-4-carbon",
+  "org": "Google",
+  "model_type": "LLM",
+  "open_weights": false,
+  "architecture": "Gemini 4 Multimodal Native Audio-Text Model",
+  "params": "—"
+}
