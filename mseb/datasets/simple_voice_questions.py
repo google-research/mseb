@@ -22,9 +22,10 @@ import io
 import json
 import logging
 import os
+import posixpath
 import re
 import threading
-from typing import Any, Collection, Mapping
+from typing import Any, BinaryIO, Collection, Mapping
 
 import apache_beam as beam
 from array_record.python import array_record_module as array_record
@@ -40,6 +41,7 @@ import pyarrow.parquet as pq
 # Single source of truth for the SVQ dataset version/revision (referenced by
 # task metadata `types.Dataset.revision`).
 VERSION = "2.0.0"
+DEFAULT_REPO_ID = "google/mseb_svq"
 
 DEFAULT_BASE_PATH = None
 
@@ -68,9 +70,10 @@ LANGUAGES = [
 _MAX_CACHED_URL_SHARDS = 2
 
 
-def _read_parquet_url_waveforms(url: str) -> pd.Series:
-  """Reads the waveform column from a remote Parquet shard."""
-  return pd.read_parquet(url, columns=["waveform"])["waveform"]
+def _read_hf_parquet_waveforms(repo_id: str, filename: str) -> pd.Series:
+  """Reads the waveform column from a remote Hugging Face Parquet shard."""
+  with utils.open_hf_file(repo_id, filename) as parquet_f:
+    return pd.read_parquet(parquet_f, columns=["waveform"])["waveform"]
 
 
 def _extract_waveform_bytes(waveform: Any) -> bytes:
@@ -95,7 +98,7 @@ class _UttLookup:
       base_path: str | None,
       utt_index_df: pd.DataFrame,
       streaming: bool = False,
-      repo_id: str = "google/mseb_svq",
+      repo_id: str = DEFAULT_REPO_ID,
   ):
     if not streaming and base_path is None:
       raise ValueError("base_path must be provided when streaming=False.")
@@ -106,9 +109,9 @@ class _UttLookup:
         zip(utt_index_df["utt_id"], utt_index_df["index"])
     )
     self.readers: dict[str, Any] = {}
-    self._read_url_waveforms = functools.lru_cache(
+    self._read_hf_waveforms = functools.lru_cache(
         maxsize=_MAX_CACHED_URL_SHARDS
-    )(_read_parquet_url_waveforms)
+    )(_read_hf_parquet_waveforms)
 
   def __call__(self, utt_id: str) -> bytes:
     """Retrieves the raw wav bytes for a given utterance ID."""
@@ -119,12 +122,8 @@ class _UttLookup:
     idx = int(idx_str)
 
     if self.streaming:
-      parquet_url = (
-          f"https://huggingface.co/datasets/{self.repo_id}/resolve/main/"
-          f"{path}.parquet"
-      )
       return _extract_waveform_bytes(
-          self._read_url_waveforms(parquet_url).iloc[idx]
+          self._read_hf_waveforms(self.repo_id, f"{path}.parquet").iloc[idx]
       )
 
     if path not in self.readers:
@@ -170,14 +169,47 @@ _SOUND_COLUMNS = frozenset({
 })
 
 
+def _open_binary_file(
+    file_path: str | epath.Path, streaming: bool, repo_id: str
+):
+  """Opens a local or Hugging Face file for binary reading."""
+  if streaming:
+    return utils.open_hf_file(repo_id, str(file_path))
+  return epath.Path(file_path).open("rb")
+
+
+def _parquet_version_from_schema(schema: Any) -> version.Version | None:
+  if schema.metadata and b"mseb_version" in schema.metadata:
+    return version.parse(schema.metadata[b"mseb_version"].decode("utf-8"))
+  return None
+
+
+def _match_hf_files(all_files: list[str], pattern: str) -> list[str]:
+  """Matches Hugging Face repo-relative paths without `*` crossing `/`."""
+  target_dir = posixpath.dirname(pattern)
+  file_pattern = posixpath.basename(pattern)
+  return sorted(
+      f
+      for f in all_files
+      if posixpath.dirname(f) == target_dir
+      and fnmatch.fnmatch(posixpath.basename(f), file_pattern)
+  )
+
+
 class _LoadAudioFn(beam.DoFn):
   """Loads audio for a single utterance."""
 
   def __init__(
-      self, base_path: str, index_df: pd.DataFrame | None = None
+      self,
+      base_path: str | None,
+      index_df: pd.DataFrame | None = None,
+      streaming: bool = False,
+      repo_id: str = DEFAULT_REPO_ID,
   ):
     self._base_path = base_path
     self._index_df = index_df
+    self._streaming = streaming
+    self._repo_id = repo_id
     self._utt_lookup: _UttLookup | None = None
 
   def _get_utt_lookup(self) -> _UttLookup:
@@ -185,9 +217,16 @@ class _LoadAudioFn(beam.DoFn):
       index_df = self._index_df
       if index_df is None:
         index_df = SimpleVoiceQuestionsDataset(  # pylint: disable=protected-access
-            base_path=self._base_path
+            base_path=self._base_path,
+            streaming=self._streaming,
+            repo_id=self._repo_id,
         )._index
-      self._utt_lookup = _UttLookup(self._base_path, index_df)
+      self._utt_lookup = _UttLookup(
+          self._base_path,
+          index_df,
+          streaming=self._streaming,
+          repo_id=self._repo_id,
+      )
     return self._utt_lookup
 
   def process(self, record: dict[str, Any]):
@@ -223,11 +262,20 @@ class _LoadAudioFn(beam.DoFn):
 class _ReadParquetRecordsFn(beam.DoFn):
   """Streams records from a parquet file in batches."""
 
-  def __init__(self, columns: Collection[str] | None = None):
+  def __init__(
+      self,
+      columns: Collection[str] | None = None,
+      streaming: bool = False,
+      repo_id: str = DEFAULT_REPO_ID,
+  ):
     self._columns = tuple(columns) if columns is not None else None
+    self._streaming = streaming
+    self._repo_id = repo_id
 
   def process(self, file_path: str):
-    with epath.Path(file_path).open("rb") as parquet_f:
+    with _open_binary_file(
+        file_path, self._streaming, self._repo_id
+    ) as parquet_f:
       pf = pq.ParquetFile(parquet_f, pre_buffer=True)
       read_columns = None
       if self._columns is not None:
@@ -244,41 +292,59 @@ class ReadTaskData(beam.PTransform):
 
   def __init__(
       self,
-      base_path: str,
+      base_path: str | None,
       index: pd.DataFrame | None,
-      task_path: str,
+      task_files: Collection[str],
       columns: Collection[str] | None = None,
+      streaming: bool = False,
+      repo_id: str = DEFAULT_REPO_ID,
   ):
     self._base_path = base_path
     self._index = index
-    self._task_path = task_path
+    self._task_files = list(task_files)
     self._columns = columns
+    self._streaming = streaming
+    self._repo_id = repo_id
+    if not self._task_files:
+      raise ValueError("task_files must not be empty.")
+    is_parquet = [f.endswith(".parquet") for f in self._task_files]
+    if any(is_parquet) and not all(is_parquet):
+      raise ValueError("task_files must not mix Parquet and non-Parquet files.")
+    self._is_parquet = all(is_parquet)
+    if self._streaming and not self._is_parquet:
+      raise ValueError(
+          "Streaming JSONL is not supported in ReadTaskData; use Parquet."
+      )
 
   def expand(self, pcoll: beam.PCollection) -> beam.PCollection:
-    if self._task_path.endswith(".parquet"):
-      matched_files = [
-          str(f)
-          for f in sorted(
-              epath.Path(os.path.dirname(self._task_path)).glob(
-                  os.path.basename(self._task_path)
-              )
-          )
-      ]
+    if self._is_parquet:
       records = (
           pcoll
-          | "CreateParquetFiles" >> beam.Create(matched_files)
+          | "CreateParquetFiles" >> beam.Create(self._task_files)
           | "ReadParquetRecords"
-          >> beam.ParDo(_ReadParquetRecordsFn(columns=self._columns))
+          >> beam.ParDo(
+              _ReadParquetRecordsFn(
+                  columns=self._columns,
+                  streaming=self._streaming,
+                  repo_id=self._repo_id,
+              )
+          )
           | "ReshuffleParquetRecords" >> beam.Reshuffle()
       )
     else:
       records = (
           pcoll
-          | "ReadTaskJson" >> beam.io.ReadFromText(self._task_path)
+          | "CreateJsonFiles" >> beam.Create(self._task_files)
+          | "ReadTaskJson" >> beam.io.ReadAllFromText()
           | "ParseTaskJson" >> beam.Map(json.loads)
       )
     return records | "LoadAudio" >> beam.ParDo(
-        _LoadAudioFn(self._base_path, self._index)
+        _LoadAudioFn(
+            self._base_path,
+            self._index,
+            streaming=self._streaming,
+            repo_id=self._repo_id,
+        )
     )
 
 
@@ -293,8 +359,8 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
       self,
       base_path: str | None = None,
       split: str = "all",
-      streaming: bool = False,
-      repo_id: str = "google/mseb_svq",
+      streaming: bool | None = None,
+      repo_id: str = DEFAULT_REPO_ID,
   ):
     """Initializes the SimpleVoiceQuestionsDataset.
 
@@ -302,25 +368,40 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
       base_path: The root directory containing the SVQ dataset files. When
         `streaming=False`, if None, falls back to `--dataset_basepath`, then a
         built-in default if one is configured. When `streaming=True`, fallback
-        resolution is skipped and `base_path` is only needed for local task or
-        corpus reads.
+        resolution is skipped and `base_path` is unused.
       split: Dataset split to load.
-      streaming: Whether to stream data from Hugging Face.
+      streaming: Whether to stream data from Hugging Face. When `None`
+        (default), streams from Hugging Face if no `base_path`,
+        `--dataset_basepath`, or `DEFAULT_BASE_PATH` is configured, and uses
+        local reads otherwise.
       repo_id: Hugging Face repository ID.
     """
     super().__init__(base_path=base_path, split=split)
     if not streaming:
-      # Streaming reads directly from Hugging Face, so a local base path is
-      # only required otherwise.
-      self.base_path = dataset.get_base_path(
-          self.base_path, default_basepath=DEFAULT_BASE_PATH
-      )
+      # Auto-detect local vs streaming when `streaming=None`; explicit
+      # `streaming=False` preserves the ValueError if no base path exists.
+      try:
+        self.base_path = dataset.get_base_path(
+            self.base_path, default_basepath=DEFAULT_BASE_PATH
+        )
+      except ValueError:
+        if streaming is not None:
+          raise
+        streaming = True
+        logging.info(
+            "No local base_path configured; defaulting to streaming from"
+            " Hugging Face repo %s.",
+            repo_id,
+        )
+      else:
+        streaming = False
     self.streaming = streaming
     self.repo_id = repo_id
     self._init_lock = threading.Lock()
     self._index_df: pd.DataFrame | None = None
     self._utt_lookup_instance: _UttLookup | None = None
     self._utt_id_to_record_map: dict[str, dict[str, Any]] | None = None
+    self._hf_files_cache: list[str] | None = None
 
   def __getstate__(self) -> dict[str, Any]:
     state = self.__dict__.copy()
@@ -328,6 +409,7 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
     state["_index_df"] = None
     state["_utt_lookup_instance"] = None
     state["_utt_id_to_record_map"] = None
+    state["_hf_files_cache"] = None
     return state
 
   def __setstate__(self, state: dict[str, Any]) -> None:
@@ -393,26 +475,22 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
   def _load_index(self) -> pd.DataFrame:
     """Loads the master index of all unique utterances."""
     if self.streaming:
-      utt_index_path = f"https://huggingface.co/datasets/{self.repo_id}/resolve/main/utt_index.jsonl"
       try:
-        return pd.read_json(utt_index_path, lines=True)
+        with utils.open_hf_file(self.repo_id, "utt_index.jsonl") as index_f:
+          return pd.read_json(index_f, lines=True)
       except Exception as e:  # pylint: disable=broad-except
         logging.warning(
-            "Failed to load index from %s, falling back to scanning: %s",
-            utt_index_path,
+            "Failed to load utt_index.jsonl from %s, falling back to"
+            " scanning: %s",
+            self.repo_id,
             e,
         )
-        # Fallback to scanning *.parquet
-        all_files = utils.list_hf_files(self.repo_id, path=".")
-
-        files = [
-            f
-            for f in all_files
-            if fnmatch.fnmatch(os.path.basename(f), "*.parquet")
-        ]
+        # Fallback to scanning utts_*.parquet
+        all_files = self._list_hf_files_locked()
+        files = _match_hf_files(all_files, "utts_*.parquet")
         if not files:
           raise FileNotFoundError(
-              f"No parquet files found in {self.repo_id}"
+              f"No utts_*.parquet files found in {self.repo_id}"
           ) from e
     else:
       utt_index_path = os.path.join(self.base_path, "utt_index.jsonl")  # pyrefly: ignore[no-matching-overload]
@@ -434,8 +512,8 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
     records = []
     for f in files:
       if self.streaming:
-        url = f"https://huggingface.co/datasets/{self.repo_id}/resolve/main/{f}"
-        table = pd.read_parquet(url, columns=cols)
+        with utils.open_hf_file(self.repo_id, f) as parquet_f:
+          table = pd.read_parquet(parquet_f, columns=cols)
         rel_name = os.path.splitext(f)[
             0
         ]  # f is relative to repo root if list_hf_files returns relative
@@ -523,14 +601,64 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
         "Tried .parquet and .jsonl"
     )
 
+  def _list_hf_files_locked(self) -> list[str]:
+    if self._hf_files_cache is None:
+      self._hf_files_cache = utils.list_hf_files(self.repo_id)
+    return self._hf_files_cache
+
+  def _list_hf_files(self) -> list[str]:
+    with self._init_lock:
+      return self._list_hf_files_locked()
+
+  def _get_streaming_task_files(self, task_name: str) -> tuple[list[str], bool]:
+    """Returns matching Hugging Face task files and whether they are Parquet."""
+    all_files = self._list_hf_files()
+    parquet_files = _match_hf_files(all_files, f"{task_name}.parquet")
+    if parquet_files:
+      return parquet_files, True
+    jsonl_files = _match_hf_files(all_files, f"{task_name}.jsonl")
+    if jsonl_files:
+      return jsonl_files, False
+    raise FileNotFoundError(
+        f"Task file not found for task '{task_name}' in {self.repo_id}. "
+        "Tried .parquet and .jsonl"
+    )
+
   def get_parquet_version(
       self, file_path: epath.Path
   ) -> version.Version | None:
     with file_path.open("rb") as parquet_f:
       schema = pq.read_schema(parquet_f)
-    if schema.metadata and b"mseb_version" in schema.metadata:
-      return version.parse(schema.metadata[b"mseb_version"].decode("utf-8"))
-    return None
+    return _parquet_version_from_schema(schema)
+
+  def _read_task_parquet(
+      self, parquet_f: BinaryIO, svq_version: version.Version
+  ) -> pd.DataFrame:
+    """Validates schema version and reads metadata from a Parquet file."""
+    pf = pq.ParquetFile(parquet_f, pre_buffer=True)
+    parquet_version = _parquet_version_from_schema(pf.schema_arrow)
+    if parquet_version is None or parquet_version < svq_version:
+      raise ValueError(
+          f"Parquet files with version < {svq_version} are not supported."
+      )
+    # Audio is loaded on demand by `get_sound`.
+    cols = [name for name in pf.schema_arrow.names if name != "waveform"]
+    return pf.read(columns=cols).to_pandas()
+
+  def _resolve_task_files(self, task_name: str) -> tuple[list[str], bool]:
+    """Resolves matching task files and whether they are Parquet."""
+    if self.streaming:
+      return self._get_streaming_task_files(task_name)
+    path = self._get_task_path(task_name)
+    matched_files = [
+        str(f)
+        for f in sorted(
+            epath.Path(os.path.dirname(path)).glob(os.path.basename(path))
+        )
+    ]
+    if not matched_files:
+      raise FileNotFoundError(f"No files matched '{path}'")
+    return matched_files, path.endswith(".parquet")
 
   def get_task_data(
       self, task_name: str | None = None, dtype: Mapping[str, Any] | None = None
@@ -550,35 +678,25 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
     Raises:
       FileNotFoundError: If the task file does not exist.
     """
-    path = self._get_task_path(task_name)  # pyrefly: ignore[bad-argument-type]
-    matched_files = sorted(
-        epath.Path(os.path.dirname(path)).glob(os.path.basename(path))
-    )
-    if not matched_files:
-      raise FileNotFoundError(f"No files matched '{path}'")
-    if path.endswith(".parquet"):
+    if task_name is None:
+      raise ValueError(
+          "task_name must be provided for SimpleVoiceQuestionsDataset."
+      )
+    matched_files, is_parquet = self._resolve_task_files(task_name)
+
+    dfs = []
+    if is_parquet:
       svq_version = version.parse(self.metadata.version)
       for f in matched_files:
-        parquet_version = self.get_parquet_version(f)
-        if parquet_version is None or parquet_version < svq_version:
-          raise ValueError(
-              f"Parquet files with version < {svq_version} are not supported."
-          )
-      dfs = []
-      for f in matched_files:
-        with f.open("rb") as parquet_f:
-          # Audio is loaded on demand by `get_sound`.
-          cols = list(set(pq.read_schema(parquet_f).names) - set(["waveform"]))
-          parquet_f.seek(0)
-          dfs.append(pd.read_parquet(parquet_f, columns=cols))
+        with _open_binary_file(f, self.streaming, self.repo_id) as parquet_f:
+          dfs.append(self._read_task_parquet(parquet_f, svq_version))
     else:
       logging.warning(
           "Reading task data from JSONL is deprecated and will be removed in a"
           " future release. Please use Parquet format instead."
       )
-      dfs = []
       for f in matched_files:
-        with f.open("rb") as jsonl_f:
+        with _open_binary_file(f, self.streaming, self.repo_id) as jsonl_f:
           dfs.append(pd.read_json(jsonl_f, lines=True, dtype=dtype))  # pyrefly: ignore[no-matching-overload]
     return pd.concat(dfs, ignore_index=True) if len(dfs) > 1 else dfs[0]  # pyrefly: ignore[bad-return]
 
@@ -595,11 +713,14 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
     Returns:
       A Beam PTransform yielding task records with `"sound"` populated.
     """
+    matched_files, _ = self._resolve_task_files(task_name)
     return ReadTaskData(
-        self.base_path,  # pyrefly: ignore[bad-argument-type]
+        self.base_path,
         None,
-        self._get_task_path(task_name),
+        matched_files,
         columns=columns,
+        streaming=self.streaming,
+        repo_id=self.repo_id,
     )
 
   def get_task_sounds_beam(

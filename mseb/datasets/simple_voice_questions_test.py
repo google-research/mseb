@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from concurrent import futures
+import contextlib
 import copy
 import os
 import pathlib
@@ -26,7 +27,9 @@ from absl.testing import flagsaver
 import apache_beam as beam
 from apache_beam.testing import test_pipeline
 from apache_beam.testing import util as beam_testing_util
+from etils import epath
 from mseb.datasets import simple_voice_questions as svq
+from packaging import version
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -94,14 +97,25 @@ class SimpleVoiceQuestionsTest(absltest.TestCase):
         {"waveform": [{"bytes": None, "path": "x.wav"}, 123]}
     )
 
-    def fake_read_parquet(url, columns=None):
+    def fake_read_parquet(buf, columns=None):
       self.assertEqual(columns, ["waveform"])
-      return shards[url.rsplit("/", 1)[-1].removesuffix(".parquet")]
+      return shards[buf.removesuffix(".parquet")]
 
     lookup = svq._UttLookup(base_path="", utt_index_df=index_df, streaming=True)
-    with mock.patch.object(
-        svq.pd, "read_parquet", side_effect=fake_read_parquet, autospec=True
-    ) as read_parquet:
+    with (
+        mock.patch.object(
+            svq.utils,
+            "open_hf_file",
+            side_effect=lambda repo_id, fn: contextlib.nullcontext(fn),
+            autospec=True,
+        ),
+        mock.patch.object(
+            svq.pd,
+            "read_parquet",
+            side_effect=fake_read_parquet,
+            autospec=True,
+        ) as read_parquet,
+    ):
       # Access a0 -> b0 -> a1 -> c0 to verify LRU promotion keeps utts_a cached
       # and evicts utts_b instead.
       self.assertEqual(lookup("a0"), b"utts_a0")
@@ -122,8 +136,20 @@ class SimpleVoiceQuestionsTest(absltest.TestCase):
   def test_streaming_does_not_require_base_path(self):
     with flagsaver.flagsaver(dataset_basepath=None):
       with mock.patch.object(svq, "DEFAULT_BASE_PATH", None):
+        with self.assertLogs(level="INFO") as logs:
+          default_dataset = svq.SimpleVoiceQuestionsDataset()
+        self.assertTrue(default_dataset.streaming)
+        self.assertIsNone(default_dataset.base_path)
+        self.assertTrue(
+            any("defaulting to streaming" in msg for msg in logs.output)
+        )
+
+        local_dataset = svq.SimpleVoiceQuestionsDataset(base_path="/local/svq")
+        self.assertFalse(local_dataset.streaming)
+        self.assertEqual(local_dataset.base_path, "/local/svq")
+
         with self.assertRaisesRegex(ValueError, "basepath must be provided"):
-          svq.SimpleVoiceQuestionsDataset()
+          svq.SimpleVoiceQuestionsDataset(streaming=False)
         dataset = svq.SimpleVoiceQuestionsDataset(streaming=True)
     self.assertTrue(dataset.streaming)
     self.assertIsNone(dataset.base_path)
@@ -147,6 +173,12 @@ class SimpleVoiceQuestionsTest(absltest.TestCase):
 
     with (
         mock.patch.object(
+            svq.utils,
+            "open_hf_file",
+            side_effect=lambda repo_id, fn: contextlib.nullcontext(fn),
+            autospec=True,
+        ) as mock_open,
+        mock.patch.object(
             pd, "read_json", return_value=index_df
         ) as mock_read_json,
         mock.patch.object(
@@ -155,19 +187,23 @@ class SimpleVoiceQuestionsTest(absltest.TestCase):
     ):
       sound = dataset.get_sound({"utt_id": "utt_stream_1"})
 
-    mock_read_json.assert_called_once_with(
-        "https://huggingface.co/datasets/google/mseb_svq/resolve/main/utt_index.jsonl",
-        lines=True,
+    self.assertEqual(
+        mock_open.call_args_list,
+        [
+            mock.call("google/mseb_svq", "utt_index.jsonl"),
+            mock.call("google/mseb_svq", "utts_en_us_clean.parquet"),
+        ],
     )
+    mock_read_json.assert_called_once_with("utt_index.jsonl", lines=True)
     mock_read_parquet.assert_called_once_with(
-        "https://huggingface.co/datasets/google/mseb_svq/resolve/main/utts_en_us_clean.parquet",
+        "utts_en_us_clean.parquet",
         columns=["waveform"],
     )
     self.assertEqual(sound.context.id, "utt_stream_1")
     self.assertNotEmpty(sound.waveform)
 
     with self.assertRaisesRegex(ValueError, "base_path must be provided"):
-      dataset.get_task_data("test_task")
+      dataset._get_task_path("test_task")
     with self.assertRaisesRegex(ValueError, "base_path must be provided"):
       svq._UttLookup(base_path=None, utt_index_df=index_df, streaming=False)
 
@@ -346,6 +382,154 @@ class SimpleVoiceQuestionsTest(absltest.TestCase):
     mock_load_index.assert_called_once()
     self.assertEqual(results, [(4, True)] * 4)
 
+  def test_streaming_get_task_data_parquet_and_fallback(self):
+    temp_dir = self.create_tempdir().full_path
+
+    def write_task_parquet(filename: str, df: pd.DataFrame, ver: bytes):
+      table = pa.Table.from_pandas(df)
+      meta = {**(table.schema.metadata or {}), b"mseb_version": ver}
+      pq.write_table(
+          table.replace_schema_metadata(meta), os.path.join(temp_dir, filename)
+      )
+
+    write_task_parquet(
+        "utts_en_us_clean.parquet",
+        pd.DataFrame({
+            "utt_id": ["utt_1"],
+            "locale": ["en_us"],
+            "transcript_truth": ["hello"],
+            "waveform": [b"audio1"],
+        }),
+        b"2.0.0",
+    )
+    write_task_parquet(
+        "utts_en_us_media_noise.parquet",
+        pd.DataFrame({
+            "utt_id": ["utt_2"],
+            "locale": ["en_us"],
+            "transcript_truth": ["world"],
+            "waveform": [b"audio2"],
+        }),
+        b"2.0.0",
+    )
+    write_task_parquet(
+        "old_task.parquet",
+        pd.DataFrame({"utt_id": ["utt_old"]}),
+        b"1.0.0",
+    )
+    with open(os.path.join(temp_dir, "legacy_task.jsonl"), "w") as f:
+      f.write('{"utt_id": "utt_json"}\n')
+
+    hf_files = [
+        "utts_en_us_media_noise.parquet",
+        "utts_en_us_clean.parquet",
+        "utts_en_us_backup/nested.parquet",
+        "utts_fi_fi_clean.parquet",
+        "old_task.parquet",
+        "legacy_task.jsonl",
+    ]
+    ds = svq.SimpleVoiceQuestionsDataset(streaming=True)
+    with (
+        mock.patch.object(
+            svq.utils, "list_hf_files", return_value=hf_files, autospec=True
+        ) as mock_list,
+        mock.patch.object(
+            svq.utils,
+            "open_hf_file",
+            side_effect=lambda repo_id, fn: open(
+                os.path.join(temp_dir, fn), "rb"
+            ),
+            autospec=True,
+        ),
+    ):
+      df = ds.get_task_data("utts_en_us_*")
+      self.assertEqual(list(df["utt_id"]), ["utt_1", "utt_2"])
+      self.assertNotIn("waveform", df.columns)
+
+      with self.assertRaisesRegex(ValueError, "version < 2.0.0"):
+        ds.get_task_data("old_task")
+
+      with self.assertLogs(level="WARNING") as cm:
+        jsonl_df = ds.get_task_data("legacy_task")
+      self.assertEqual(list(jsonl_df["utt_id"]), ["utt_json"])
+      self.assertTrue(any("JSONL is deprecated" in msg for msg in cm.output))
+
+      with self.assertRaises(FileNotFoundError):
+        ds.get_task_data("missing_task")
+
+      with self.assertRaisesRegex(ValueError, "task_name must be provided"):
+        ds.get_task_data()
+
+    mock_list.assert_called_once_with("google/mseb_svq")
+
+  def test_streaming_load_index_fallback_does_not_deadlock(self):
+    testdata_path = os.path.join(
+        pathlib.Path(os.path.abspath(__file__)).parent.parent, "testdata"
+    )
+    with open(os.path.join(testdata_path, "roses-are.wav"), "rb") as f_wav:
+      real_wav = f_wav.read()
+
+    shard_df = pd.DataFrame({
+        "utt_id": ["utt_fallback"],
+        "locale": ["en_us"],
+        "speaker_id": ["speaker_fb"],
+        "speaker_age": [29],
+        "speaker_gender": ["Female"],
+        "environment": ["clean"],
+        "text": ["fallback scan"],
+        "waveform": [{"bytes": real_wav}],
+    })
+
+    def fake_open_hf_file(repo_id, fn):
+      del repo_id
+      if fn == "utt_index.jsonl":
+        raise FileNotFoundError("missing utt_index.jsonl")
+      return contextlib.nullcontext(fn)
+
+    ds = svq.SimpleVoiceQuestionsDataset(base_path=None, streaming=True)
+    with (
+        mock.patch.object(
+            svq.utils,
+            "open_hf_file",
+            side_effect=fake_open_hf_file,
+            autospec=True,
+        ) as mock_open,
+        mock.patch.object(
+            svq.utils,
+            "list_hf_files",
+            return_value=[
+                "utts_en_us_clean.parquet",
+                "task_shard.parquet",
+                "nested/utts_other.parquet",
+            ],
+            autospec=True,
+        ) as mock_list,
+        mock.patch.object(
+            svq.pd, "read_parquet", return_value=shard_df, autospec=True
+        ),
+    ):
+      sound = ds.get_sound({"utt_id": "utt_fallback"})
+
+    mock_list.assert_called_once_with("google/mseb_svq")
+    self.assertEqual(
+        mock_open.call_args_list,
+        [
+            mock.call("google/mseb_svq", "utt_index.jsonl"),
+            mock.call("google/mseb_svq", "utts_en_us_clean.parquet"),
+            mock.call("google/mseb_svq", "utts_en_us_clean.parquet"),
+        ],
+    )
+    self.assertEqual(
+        ds._hf_files_cache,
+        [
+            "utts_en_us_clean.parquet",
+            "task_shard.parquet",
+            "nested/utts_other.parquet",
+        ],
+    )
+    self.assertEqual(sound.context.id, "utt_fallback")
+    self.assertEqual(sound.waveform.shape, (147663,))
+
 
 class SimpleVoiceQuestionsBeamTest(absltest.TestCase):
 
@@ -521,6 +705,144 @@ class SimpleVoiceQuestionsBeamTest(absltest.TestCase):
             "waveform",
         ],
     )
+
+  def test_get_task_sounds_beam_streaming_parquet(self):
+    testdata_path = os.path.join(
+        pathlib.Path(os.path.abspath(__file__)).parent.parent, "testdata"
+    )
+    temp_dir = self.create_tempdir().full_path
+    with open(os.path.join(testdata_path, "roses-are.wav"), "rb") as f_wav:
+      real_wav = f_wav.read()
+    pq.write_table(
+        pa.Table.from_pandas(
+            pd.DataFrame({
+                "utt_id": ["utt_p1"],
+                "locale": ["en_us"],
+                "speaker_id": ["speaker_p1"],
+                "speaker_age": [25],
+                "speaker_gender": ["Female"],
+                "text": ["hello parquet"],
+                "waveform": [real_wav],
+            })
+        ),
+        os.path.join(temp_dir, "utts_en_us_clean.parquet"),
+    )
+    dataset = svq.SimpleVoiceQuestionsDataset(streaming=True)
+    with (
+        mock.patch.object(
+            svq.utils,
+            "list_hf_files",
+            return_value=["utts_en_us_clean.parquet"],
+            autospec=True,
+        ),
+        mock.patch.object(
+            svq.utils,
+            "open_hf_file",
+            side_effect=lambda repo_id, fn: open(
+                os.path.join(temp_dir, fn), "rb"
+            ),
+            autospec=True,
+        ),
+    ):
+      with test_pipeline.TestPipeline() as p:
+        sounds = p | dataset.get_task_sounds_beam(
+            "utts_en_us_*", locale="en_us"
+        )
+        beam_testing_util.assert_that(
+            sounds | beam.Map(lambda s: (s.context.id, s.waveform.shape)),
+            beam_testing_util.equal_to([("utt_p1", (147663,))]),
+        )
+
+  def test_get_task_data_beam_streaming_jsonl_raises(self):
+    dataset = svq.SimpleVoiceQuestionsDataset(base_path=None, streaming=True)
+    with mock.patch.object(
+        svq.utils,
+        "list_hf_files",
+        return_value=["legacy_task.jsonl"],
+        autospec=True,
+    ):
+      with self.assertRaisesRegex(
+          ValueError, "Streaming JSONL is not supported"
+      ):
+        dataset.get_task_data_beam("legacy_task")
+
+  def test_load_audio_fn_streaming_falls_back_to_utt_lookup(self):
+    testdata_path = os.path.join(
+        pathlib.Path(os.path.abspath(__file__)).parent.parent, "testdata"
+    )
+    with open(os.path.join(testdata_path, "roses-are.wav"), "rb") as f_wav:
+      real_wav = f_wav.read()
+
+    index_df = pd.DataFrame(
+        {"utt_id": ["utt_s1"], "index": ["utts_en_us_clean:0"]}
+    )
+    audio_df = pd.DataFrame({"waveform": [{"bytes": real_wav}]})
+    record = {
+        "utt_id": "utt_s1",
+        "locale": "en_us",
+        "speaker_id": "speaker_s1",
+        "speaker_age": 25,
+        "speaker_gender": "Female",
+        "text": "hello streaming",
+    }
+    load_fn = svq._LoadAudioFn(
+        base_path=None,
+        index_df=index_df,
+        streaming=True,
+        repo_id="custom/repo",
+    )
+    with (
+        mock.patch.object(
+            svq.utils,
+            "open_hf_file",
+            side_effect=lambda repo_id, fn: contextlib.nullcontext(fn),
+            autospec=True,
+        ) as mock_open,
+        mock.patch.object(
+            svq.pd, "read_parquet", return_value=audio_df, autospec=True
+        ) as mock_read_parquet,
+    ):
+      outputs = list(load_fn.process(record))
+
+    mock_open.assert_called_once_with("custom/repo", "utts_en_us_clean.parquet")
+    mock_read_parquet.assert_called_once_with(
+        "utts_en_us_clean.parquet",
+        columns=["waveform"],
+    )
+    self.assertLen(outputs, 1)
+    self.assertEqual(outputs[0]["sound"].context.id, "utt_s1")
+    self.assertEqual(outputs[0]["sound"].waveform.shape, (147663,))
+
+  def test_read_task_data_validates_task_files(self):
+    with self.assertRaisesRegex(ValueError, "must not be empty"):
+      svq.ReadTaskData(None, None, [])
+    with self.assertRaisesRegex(ValueError, "must not mix"):
+      svq.ReadTaskData(None, None, ["a.parquet", "b.jsonl"])
+    with self.assertRaisesRegex(ValueError, "Streaming JSONL is not supported"):
+      svq.ReadTaskData(None, None, ["a.jsonl"], streaming=True)
+
+  def test_get_parquet_version_and_missing_metadata(self):
+    temp_dir = self.create_tempdir().full_path
+    no_meta_path = os.path.join(temp_dir, "no_meta.parquet")
+    with_meta_path = os.path.join(temp_dir, "with_meta.parquet")
+
+    table = pa.Table.from_pandas(pd.DataFrame({"utt_id": ["u1"]}))
+    pq.write_table(table, no_meta_path)
+    pq.write_table(
+        table.replace_schema_metadata(
+            {**(table.schema.metadata or {}), b"mseb_version": b"2.0.0"}
+        ),
+        with_meta_path,
+    )
+
+    dataset = svq.SimpleVoiceQuestionsDataset(base_path=temp_dir)
+    self.assertIsNone(dataset.get_parquet_version(epath.Path(no_meta_path)))
+    self.assertEqual(
+        dataset.get_parquet_version(epath.Path(with_meta_path)),
+        version.Version("2.0.0"),
+    )
+    with self.assertRaisesRegex(ValueError, "Parquet files with version <"):
+      dataset.get_task_data("no_meta")
 
 
 class DebugAndCompactIdsTest(absltest.TestCase):

@@ -55,19 +55,27 @@ class SVQSpeechTranscription(TranscriptionTask):
   locale: str | None = None
   size: str | None = None
 
-  def __init__(self, base_path: str | None = None):
+  def __init__(
+      self, base_path: str | None = None, streaming: bool | None = None
+  ):
     """Initializes the task.
 
     Args:
       base_path: Local SVQ dataset directory. Defaults to `--dataset_basepath`,
         then the built-in default.
+      streaming: Whether to stream SVQ from Hugging Face. Defaults to `None`,
+        which streams when no local dataset path or `DEFAULT_BASE_PATH` is
+        configured.
     """
     super().__init__()
     self._base_path = base_path
+    self._streaming = streaming
 
   @functools.cached_property
   def svq_dataset(self) -> svq.SimpleVoiceQuestionsDataset:
-    return svq.SimpleVoiceQuestionsDataset(base_path=self._base_path)
+    return svq.SimpleVoiceQuestionsDataset(
+        base_path=self._base_path, streaming=self._streaming
+    )
 
   @property
   def sub_tasks(self) -> list[str]:

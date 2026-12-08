@@ -17,15 +17,14 @@
 import dataclasses
 import hashlib
 import io
-import json
 import logging
 import os
 import subprocess
 from typing import Optional
-import urllib.request
 
 from etils import epath
 import fsspec
+import huggingface_hub
 import jaxtyping
 import librosa
 from mseb import encoder
@@ -60,39 +59,37 @@ def list_hf_files(
     repo_id: str, path: str = "", token: str | None = None
 ) -> list[str]:
   """Lists all files in a Hugging Face repository recursively."""
-  url = f"https://huggingface.co/api/datasets/{repo_id}/tree/main/{path}"
-  logger.info("Listing files from HF API: %s", url)
   token = token or os.environ.get("HF_TOKEN")
+  clean_path = "" if path in ("", ".") else path.strip("/")
   try:
-    req = urllib.request.Request(url)
-    if token:
-      req.add_header("Authorization", f"Bearer {token}")
-    with urllib.request.urlopen(req) as response:
-      data = json.loads(response.read().decode("utf-8"))
-      files = []
-      for item in data:
-        if item["type"] == "file":
-          files.append(item["path"])
-        elif item["type"] == "directory":
-          files.extend(list_hf_files(repo_id, item["path"], token=token))
-      return files
+    files = huggingface_hub.HfApi(token=token).list_repo_files(
+        repo_id, repo_type="dataset"
+    )
   except Exception as e:
     logger.error("Failed to list files from HF API for path '%s': %s", path, e)
     raise
+  if not clean_path:
+    return files
+  prefix = f"{clean_path}/"
+  return [f for f in files if f == clean_path or f.startswith(prefix)]
+
+
+def open_hf_file(repo_id: str, filename: str, token: str | None = None):
+  """Opens a file from Hugging Face for binary streaming."""
+  url = f"https://huggingface.co/datasets/{repo_id}/resolve/main/{filename}"
+  logger.info("Opening HF file from URL: %s", url)
+  storage_options = {}
+  token = token or os.environ.get("HF_TOKEN")
+  if token:
+    storage_options["headers"] = {"Authorization": f"Bearer {token}"}
+  return fsspec.open(url, "rb", **storage_options)
 
 
 def read_hf_parquet(
     repo_id: str, filename: str, token: str | None = None
 ) -> pd.DataFrame:
   """Reads a parquet file from Hugging Face using pandas streaming."""
-  url = f"https://huggingface.co/datasets/{repo_id}/resolve/main/{filename}"
-  logger.info("Reading HF Parquet from URL: %s", url)
-  storage_options = {}
-  token = token or os.environ.get("HF_TOKEN")
-  if token:
-    storage_options["headers"] = {"Authorization": f"Bearer {token}"}
-
-  with fsspec.open(url, "rb", **storage_options) as f:
+  with open_hf_file(repo_id, filename, token=token) as f:
     return pd.read_parquet(f)
 
 

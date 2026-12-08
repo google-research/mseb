@@ -14,6 +14,7 @@
 
 import io
 import os
+from unittest import mock
 
 from absl.testing import absltest
 from mseb import types
@@ -72,6 +73,69 @@ class UtilsTest(absltest.TestCase):
     self.assertEqual(waveform.dtype, np.float32)
     # Check that normalization happened (values are between -1.0 and 1.0)
     self.assertLessEqual(np.max(np.abs(waveform)), 1.0)
+
+  def test_list_hf_files_filters_path_and_forwards_token(self):
+    repo_files = [
+        'utt_index.jsonl',
+        'utts_en_us_clean.parquet',
+        'de-DE/test-00000.parquet',
+        'de-DE_extra/other.parquet',
+    ]
+    with mock.patch.object(
+        utils.huggingface_hub, 'HfApi', autospec=True
+    ) as mock_api:
+      mock_api.return_value.list_repo_files.return_value = repo_files
+      self.assertEqual(
+          utils.list_hf_files('google/mseb_svq', path='.'), repo_files
+      )
+      self.assertEqual(
+          utils.list_hf_files(
+              'FBK-MT/Speech-MASSIVE-test', path='de-DE', token='tok'
+          ),
+          ['de-DE/test-00000.parquet'],
+      )
+    mock_api.assert_any_call(token='tok')
+
+  def test_open_hf_file_passes_url_and_token(self):
+    with mock.patch.object(utils.fsspec, 'open', autospec=True) as mock_open:
+      with mock.patch.dict(os.environ, {}, clear=True):
+        utils.open_hf_file('google/mseb_svq', 'utts_en_us_clean.parquet')
+      with mock.patch.dict(os.environ, {'HF_TOKEN': 'env_tok'}):
+        utils.open_hf_file('google/mseb_svq', 'utts_en_us_clean.parquet')
+      utils.open_hf_file(
+          'google/mseb_svq', 'utts_en_us_clean.parquet', token='tok'
+      )
+    url = (
+        'https://huggingface.co/datasets/google/mseb_svq/resolve/main/'
+        'utts_en_us_clean.parquet'
+    )
+    self.assertEqual(
+        mock_open.call_args_list,
+        [
+            mock.call(url, 'rb'),
+            mock.call(url, 'rb', headers={'Authorization': 'Bearer env_tok'}),
+            mock.call(url, 'rb', headers={'Authorization': 'Bearer tok'}),
+        ],
+    )
+
+  def test_read_hf_parquet_delegates_to_open_hf_file(self):
+    expected = mock.MagicMock()
+    with (
+        mock.patch.object(utils, 'open_hf_file', autospec=True) as mock_open,
+        mock.patch.object(
+            utils.pd, 'read_parquet', return_value=expected, autospec=True
+        ) as mock_read,
+    ):
+      result = utils.read_hf_parquet(
+          'google/mseb_svq', 'utts_en_us_clean.parquet', token='tok'
+      )
+    self.assertIs(result, expected)
+    mock_open.assert_called_once_with(
+        'google/mseb_svq', 'utts_en_us_clean.parquet', token='tok'
+    )
+    mock_read.assert_called_once_with(
+        mock_open.return_value.__enter__.return_value
+    )
 
 
 class TestSoundUtils(absltest.TestCase):

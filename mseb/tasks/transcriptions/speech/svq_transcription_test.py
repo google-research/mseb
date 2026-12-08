@@ -21,10 +21,16 @@ from unittest import mock
 from absl import flags
 from absl.testing import absltest
 from absl.testing import flagsaver
+import apache_beam as beam
+from apache_beam.testing import test_pipeline
+from apache_beam.testing import util as beam_testing_util
 from mseb import dataset
 from mseb import task as task_lib
 from mseb import types
 from mseb.tasks import transcription
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 svq = pytest.importorskip("mseb.tasks.transcriptions.speech.svq")
@@ -164,6 +170,100 @@ class SVQEnUsSpeechTranscriptionTest(absltest.TestCase):
     self.assertEqual(examples[0].sound_id, "utt_11697423627206642872")
     self.assertEqual(examples[0].text, "At what temperature does steel melt?")
     self.assertEqual(examples[1].sound_id, "utt_15041124811443622614")
+
+  def test_svq_en_us_speech_transcription_streaming(self):
+    streaming_dir = self.create_tempdir().full_path
+    with open(os.path.join(self.cache_dir, "roses-are.wav"), "rb") as f_wav:
+      real_wav = f_wav.read()
+    with open(
+        os.path.join(self.cache_dir, "utts_en_us_clean.jsonl"),
+        encoding="utf-8",
+    ) as f_in:
+      records = [json.loads(line) for line in f_in]
+    for record in records:
+      record["waveform"] = {
+          "bytes": real_wav,
+          "path": f"{record['utt_id']}.wav",
+      }
+    table = pa.Table.from_pandas(pd.DataFrame(records))
+    meta = {**(table.schema.metadata or {}), b"mseb_version": b"2.0.0"}
+    pq.write_table(
+        table.replace_schema_metadata(meta),
+        os.path.join(streaming_dir, "utts_en_us_clean.parquet"),
+    )
+    index_records = [
+        {
+            "utt_id": record["utt_id"],
+            "speaker_id": record["speaker_id"],
+            "speaker_gender": record["speaker_gender"],
+            "speaker_age": record["speaker_age"],
+            "environment": record["environment"],
+            "locale": record["locale"],
+            "index": f"utts_en_us_clean:{idx}",
+        }
+        for idx, record in enumerate(records)
+    ]
+    pd.DataFrame(index_records).to_json(
+        os.path.join(streaming_dir, "utt_index.jsonl"),
+        orient="records",
+        lines=True,
+    )
+
+    with (
+        flagsaver.flagsaver((dataset._DATASET_BASEPATH, "/nonexistent")),
+        mock.patch.object(svq.svq, "DEFAULT_BASE_PATH", None),
+        mock.patch.object(
+            svq.svq.utils,
+            "list_hf_files",
+            return_value=["utts_en_us_clean.parquet"],
+            autospec=True,
+        ),
+        mock.patch.object(
+            svq.svq.utils,
+            "open_hf_file",
+            side_effect=lambda repo_id, fn: open(
+                os.path.join(streaming_dir, fn), "rb"
+            ),
+            autospec=True,
+        ),
+    ):
+      task = svq.SVQEnUsSpeechTranscription(streaming=True)
+      self.assertTrue(task.svq_dataset.streaming)
+      self.assertIsNone(task.svq_dataset.base_path)
+      sounds = list(task.multimodal_inputs())
+      examples = list(task.examples("speech_transcription"))
+      with test_pipeline.TestPipeline() as p:
+        beam_sounds = p | task.multimodal_inputs_beam()
+        beam_testing_util.assert_that(
+            beam_sounds | beam.Map(lambda s: s.context.id),
+            beam_testing_util.equal_to([
+                "utt_11697423627206642872",
+                "utt_15041124811443622614",
+            ]),
+        )
+
+    self.assertLen(sounds, 2)
+    self.assertEqual(sounds[0].context.id, "utt_11697423627206642872")
+    self.assertEqual(sounds[1].context.id, "utt_15041124811443622614")
+    self.assertLen(examples, 2)
+    self.assertEqual(examples[0].sound_id, "utt_11697423627206642872")
+    self.assertEqual(examples[0].text, "At what temperature does steel melt?")
+
+  def test_svq_en_us_speech_transcription_streaming_default(self):
+    with (
+        flagsaver.flagsaver((dataset._DATASET_BASEPATH, None)),
+        mock.patch.object(svq.svq, "DEFAULT_BASE_PATH", None),
+    ):
+      default_task = svq.SVQEnUsSpeechTranscription()
+      self.assertTrue(default_task.svq_dataset.streaming)
+      self.assertIsNone(default_task.svq_dataset.base_path)
+
+      local_task = svq.SVQEnUsSpeechTranscription(base_path=self.cache_dir)
+      self.assertFalse(local_task.svq_dataset.streaming)
+      self.assertEqual(local_task.svq_dataset.base_path, self.cache_dir)
+
+      with self.assertRaisesRegex(ValueError, "basepath must be provided"):
+        _ = svq.SVQEnUsSpeechTranscription(streaming=False).svq_dataset
 
 
 class DynamicClassGenerationTest(absltest.TestCase):
