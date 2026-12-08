@@ -71,7 +71,9 @@ class SpeechMassiveIntentClassification(classification.ClassificationTask):
       yield self.speech_massive_dataset.get_sound(example)
 
   def multimodal_inputs_beam(self):
-    return self.speech_massive_dataset.get_task_sounds_beam()
+    return self.speech_massive_dataset.get_task_sounds_beam(
+        locale=self.locale, size=self.size
+    )
 
   def examples(
       self, sub_task: str

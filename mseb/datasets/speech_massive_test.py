@@ -204,6 +204,48 @@ class SpeechMassiveTest(absltest.TestCase):
           beam_util.equal_to(expected_output),
       )
 
+  def test_get_task_sounds_beam_filters_by_size(self):
+    lang_dir = os.path.join(self.testdata_dir.full_path, "de-DE")
+    parquet_path = os.path.join(lang_dir, "test-00000-of-00001.parquet")
+    df = pd.read_parquet(parquet_path)
+    debug_row = df.iloc[0].copy()
+    debug_row["id"] = "6902"
+    debug_row["path"] = "test/debug_sample.wav"
+    # Invalid WAV bytes on the non-matching row prove WAV decoding is skipped.
+    df.at[0, "audio"] = {"bytes": b"invalid-wav-bytes", "path": "ignored.wav"}
+    pd.concat([df, pd.DataFrame([debug_row])], ignore_index=True).to_parquet(
+        parquet_path
+    )
+
+    dataset = speech_massive.SpeechMassiveDataset(
+        base_path=self.testdata_dir.full_path,
+        filename="de-DE/test-?????-of-?????.parquet",
+    )
+    with test_pipeline.TestPipeline() as p:
+      pcoll = p | dataset.get_task_sounds_beam(locale="de_de", size="debug")
+
+      beam_util.assert_that(
+          pcoll | "TakeIds" >> beam.Map(lambda x: x.context.id),
+          beam_util.equal_to(["test/debug_sample.wav"]),
+      )
+
+  def test_get_task_sounds_beam_empty_size_match(self):
+    dataset = speech_massive.SpeechMassiveDataset(
+        base_path=self.testdata_dir.full_path,
+        filename="de-DE/test-?????-of-?????.parquet",
+    )
+    with test_pipeline.TestPipeline() as p:
+      pcoll = p | dataset.get_task_sounds_beam(locale="de_de", size="debug")
+      beam_util.assert_that(pcoll, beam_util.equal_to([]))
+
+  def test_get_task_sounds_beam_unknown_size_raises(self):
+    dataset = speech_massive.SpeechMassiveDataset(
+        base_path=self.testdata_dir.full_path,
+        filename="de-DE/test-?????-of-?????.parquet",
+    )
+    with self.assertRaisesRegex(ValueError, "Unknown SpeechMassive size"):
+      dataset.get_task_sounds_beam(locale="de_de", size="unknown")
+
 
 class DebugAndCompactIdsTest(absltest.TestCase):
 
