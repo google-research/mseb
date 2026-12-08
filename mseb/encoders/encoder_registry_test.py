@@ -58,6 +58,10 @@ class EncoderRegistryTest(parameterized.TestCase):
       "granite_speech_5.0_2b",
       "qwen3_asr_1.7b",
       "qwen3_asr_0.6b",
+      "nova_mme",
+      "nova_mme_1024",
+      "nova_mme_or_nova_mme",
+      "nova_mme_1024_or_nova_mme_1024",
       "raw_spectrogram_25ms_10ms_mean",
   )
   def test_load_encoder(self, name):

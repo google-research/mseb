@@ -988,6 +988,138 @@ class LiteLLMEmbeddingEncoderTest(parameterized.TestCase):
     self.assertEqual(output.embedding.tolist(), [[0.0, 0.0, 0.0]])
     self.assertEqual(mock_embedding.call_count, 3)
 
+  @parameterized.named_parameters(
+      dict(
+          testcase_name='classification_task',
+          subtype='classification',
+          expected_purpose='CLASSIFICATION',
+      ),
+      dict(
+          testcase_name='clustering_task',
+          subtype='clustering',
+          expected_purpose='CLUSTERING',
+      ),
+      dict(
+          testcase_name='retrieval_task',
+          subtype='retrieval',
+          expected_purpose='GENERIC_RETRIEVAL',
+      ),
+  )
+  def test_nova_mme_resolves_task_specific_purpose(
+      self, subtype: str, expected_purpose: str
+  ):
+    self.enter_context(mock.patch.dict(os.environ, {}, clear=True))
+    self.enter_context(
+        flagsaver.flagsaver(litellm_embedding_api_key='nova_test_key')
+    )
+    self.mock_embedding.return_value = _make_response([0.1] * 1024)
+    enc = encoder_registry.get_encoder_metadata('nova_mme_1024').load()
+    assert isinstance(enc, encoder_lib.LiteLLMEmbeddingEncoder)
+    enc.set_task(_DummyTask(name='DummyTask', subtype=subtype))
+    enc.setup()
+
+    outputs = enc.encode([self.test_sound])
+
+    self.assertLen(outputs, 1)
+    call_kwargs = self.mock_embedding.call_args.kwargs
+    self.assertEqual(call_kwargs['embeddingPurpose'], expected_purpose)
+    self.assertEqual(call_kwargs['dimensions'], 1024)
+    self.assertEqual(call_kwargs['aws_region_name'], 'us-east-1')
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name='default_region_and_dim',
+          env_vars={},
+          flag_region='',
+          flag_dim=None,
+          expected_region='us-east-1',
+          expected_dim=3072,
+      ),
+      dict(
+          testcase_name='aws_region_env_fallback',
+          env_vars={'AWS_REGION': 'eu-west-1'},
+          flag_region='',
+          flag_dim=None,
+          expected_region='eu-west-1',
+          expected_dim=3072,
+      ),
+      dict(
+          testcase_name='aws_region_name_overrides_aws_region',
+          env_vars={
+              'AWS_REGION': 'eu-west-1',
+              'AWS_REGION_NAME': 'us-west-2',
+          },
+          flag_region='',
+          flag_dim=None,
+          expected_region='us-west-2',
+          expected_dim=3072,
+      ),
+      dict(
+          testcase_name='flag_overrides_env_and_dim',
+          env_vars={'AWS_REGION_NAME': 'us-west-2'},
+          flag_region='ap-northeast-1',
+          flag_dim=256,
+          expected_region='ap-northeast-1',
+          expected_dim=256,
+      ),
+  )
+  def test_nova_mme_resolves_region_and_dim_precedence(
+      self,
+      env_vars: dict[str, str],
+      flag_region: str,
+      flag_dim: int | None,
+      expected_region: str,
+      expected_dim: int,
+  ):
+    self.enter_context(mock.patch.dict(os.environ, env_vars, clear=True))
+    self.enter_context(
+        flagsaver.flagsaver(
+            litellm_embedding_api_key='nova_test_key',
+            litellm_aws_region_name=flag_region,
+            litellm_embedding_dim=flag_dim,
+        )
+    )
+    self.mock_embedding.return_value = _make_response([0.1] * expected_dim)
+    enc = encoder_registry.get_encoder_metadata('nova_mme').load()
+    enc.setup()
+
+    outputs = enc.encode([self.test_sound])
+
+    self.assertLen(outputs, 1)
+    call_kwargs = self.mock_embedding.call_args.kwargs
+    self.assertEqual(call_kwargs['aws_region_name'], expected_region)
+    self.assertEqual(call_kwargs['dimensions'], expected_dim)
+
+  def test_nova_mme_pair_uses_retrieval_for_sound_and_index_for_text(self):
+    self.enter_context(
+        flagsaver.flagsaver(litellm_embedding_api_key='nova_test_key')
+    )
+    self.mock_embedding.side_effect = [
+        _make_response([0.2] * 1024),
+        _make_response([0.3] * 1024),
+    ]
+    pair_enc = encoder_registry.get_encoder_metadata(
+        'nova_mme_1024_or_nova_mme_1024'
+    ).load()
+    pair_enc.setup()
+
+    sound_out = pair_enc.encode([self.test_sound])
+    text_out = pair_enc.encode([
+        types.Text(
+            text=' Title [1] With Citation ',
+            context=types.TextContextParams(id='doc1'),
+        )
+    ])
+
+    self.assertLen(sound_out, 1)
+    self.assertLen(text_out, 1)
+    sound_kwargs = self.mock_embedding.call_args_list[0].kwargs
+    text_kwargs = self.mock_embedding.call_args_list[1].kwargs
+    self.assertEqual(sound_kwargs['embeddingPurpose'], 'GENERIC_RETRIEVAL')
+    self.assertStartsWith(sound_kwargs['input'][0], 'data:audio/wav;base64,')
+    self.assertEqual(text_kwargs['embeddingPurpose'], 'GENERIC_INDEX')
+    self.assertEqual(text_kwargs['input'], [' title  with citation '])
+    self.assertEqual(encoder_lib.get_call_stats(pair_enc).total_calls, 2)
 
 if __name__ == '__main__':
   absltest.main()

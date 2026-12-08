@@ -14,7 +14,11 @@
 
 """Registration for LiteLLM Encoders."""
 
+from collections.abc import Mapping
+import os
 import re
+import types as py_types
+from typing import Any
 
 from absl import flags
 from mseb.encoders import encoder_registry
@@ -51,8 +55,38 @@ _ELEVENLABS_SCRIBE_V2_VERBATIM_KWARGS = dict(
     no_verbatim=False,
 )
 
+_NOVA_MME_MODEL_NAME = "bedrock/amazon.nova-2-multimodal-embeddings-v1:0"
+_NOVA_MME_URL = "https://docs.aws.amazon.com/bedrock/latest/userguide/nova-embed.html"
+_NOVA_MME_BASE_MODEL = "amazon-nova-2-multimodal-embeddings"
+_NOVA_DEFAULT_AWS_REGION = "us-east-1"
+_NOVA_MIN_AUDIO_LENGTH_SEC = 1.0
+_NOVA_MAX_AUDIO_LENGTH_SEC = 30.0
+_NOVA_DEFAULT_MAX_RETRY = 5
+
+_NOVA_TASK_EMBEDDING_PURPOSES: Mapping[str, str] = py_types.MappingProxyType({
+    "classification": "CLASSIFICATION",
+    "ClassificationTask": "CLASSIFICATION",
+    "clustering": "CLUSTERING",
+    "ClusteringTask": "CLUSTERING",
+    "retrieval": "GENERIC_RETRIEVAL",
+    "RetrievalTask": "GENERIC_RETRIEVAL",
+    "reranking": "GENERIC_RETRIEVAL",
+    "RerankingTask": "GENERIC_RETRIEVAL",
+    "reasoning": "GENERIC_RETRIEVAL",
+    "ReasoningTask": "GENERIC_RETRIEVAL",
+})
+
 
 _CITATION_PATTERN = re.compile(r"\[\d+\]")
+
+
+def _resolve_nova_region() -> str:
+  return (
+      litellm_embedding_encoder.LITELLM_AWS_REGION_NAME.value
+      or os.environ.get("AWS_REGION_NAME")
+      or os.environ.get("AWS_REGION")
+      or _NOVA_DEFAULT_AWS_REGION
+  )
 
 
 def _resolve_optional_document_prompt() -> prompt_lib.Prompt:
@@ -125,6 +159,101 @@ encoder_registry.register_encoder(
             fail_on_error=litellm_embedding_encoder.LITELLM_FAIL_ON_ERROR.value,
         ),
         base_model="litellm",
+    )
+)
+
+
+def _nova_common_params(embedding_dim: int | None = None) -> dict[str, Any]:
+  """Builds shared constructor kwargs for Amazon Nova MME registrations."""
+  resolved_dim = (
+      embedding_dim
+      or litellm_embedding_encoder.LITELLM_EMBEDDING_DIM.value
+      or 3072
+  )
+  params: dict[str, Any] = dict(
+      model_name=_NOVA_MME_MODEL_NAME,
+      api_key=litellm_embedding_encoder.LITELLM_EMBEDDING_API_KEY.value,
+      embedding_dim=resolved_dim,
+      dimensions=resolved_dim,
+      aws_region_name=_resolve_nova_region(),
+      min_audio_length_sec=_NOVA_MIN_AUDIO_LENGTH_SEC,
+      max_audio_length_sec=(
+          litellm_embedding_encoder.LITELLM_MAX_AUDIO_LENGTH_SEC.value
+          or _NOVA_MAX_AUDIO_LENGTH_SEC
+      ),
+      max_num_retry=_NOVA_DEFAULT_MAX_RETRY,
+      fail_on_error=litellm_embedding_encoder.LITELLM_FAIL_ON_ERROR.value,
+  )
+  return params
+
+
+def _nova_single_params(embedding_dim: int | None = None) -> dict[str, Any]:
+  return {
+      **_nova_common_params(embedding_dim),
+      "embedding_purpose": (
+          litellm_embedding_encoder.LITELLM_EMBEDDING_PURPOSE.value
+      ),
+      "task_embedding_purposes": _NOVA_TASK_EMBEDDING_PURPOSES,
+      "default_embedding_purpose": "GENERIC_RETRIEVAL",
+  }
+
+
+def _nova_paired_params(embedding_dim: int | None = None) -> dict[str, Any]:
+  return {
+      **_nova_common_params(embedding_dim),
+      "prompt_for_sound": prompt_lib.DefaultPrompt(""),
+      "prompt_for_text": _resolve_optional_document_prompt(),
+      "normalizer_for_text": _strip_citations_and_lowercase,
+      "sound_embedding_purpose": (
+          litellm_embedding_encoder.LITELLM_EMBEDDING_PURPOSE.value
+          or "GENERIC_RETRIEVAL"
+      ),
+      "text_embedding_purpose": (
+          litellm_embedding_encoder.LITELLM_DOCUMENT_EMBEDDING_PURPOSE.value
+          or "GENERIC_INDEX"
+      ),
+  }
+
+
+encoder_registry.register_encoder(
+    encoder_registry.EncoderMetadata(
+        name="nova_mme",
+        encoder=litellm_embedding_encoder.LiteLLMEmbeddingEncoder,
+        params=_nova_single_params,
+        url=_NOVA_MME_URL,
+        base_model=_NOVA_MME_BASE_MODEL,
+    )
+)
+
+encoder_registry.register_encoder(
+    encoder_registry.EncoderMetadata(
+        name="nova_mme_1024",
+        encoder=litellm_embedding_encoder.LiteLLMEmbeddingEncoder,
+        params=lambda: _nova_single_params(embedding_dim=1024),
+        url=_NOVA_MME_URL,
+        base_model=_NOVA_MME_BASE_MODEL,
+        tags=("dim_1024",),
+    )
+)
+
+encoder_registry.register_encoder(
+    encoder_registry.EncoderMetadata(
+        name="nova_mme_or_nova_mme",
+        encoder=litellm_embedding_encoder.LiteLLMEmbeddingOrLiteLLMEmbeddingEncoder,
+        params=_nova_paired_params,
+        url=_NOVA_MME_URL,
+        base_model=_NOVA_MME_BASE_MODEL,
+    )
+)
+
+encoder_registry.register_encoder(
+    encoder_registry.EncoderMetadata(
+        name="nova_mme_1024_or_nova_mme_1024",
+        encoder=litellm_embedding_encoder.LiteLLMEmbeddingOrLiteLLMEmbeddingEncoder,
+        params=lambda: _nova_paired_params(embedding_dim=1024),
+        url=_NOVA_MME_URL,
+        base_model=_NOVA_MME_BASE_MODEL,
+        tags=("dim_1024",),
     )
 )
 
