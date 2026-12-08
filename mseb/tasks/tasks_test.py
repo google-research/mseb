@@ -43,6 +43,12 @@ class RegisteredTaskMetadataTest(absltest.TestCase):
   def test_documentation_fields_are_urls(self):
     tasks = task_lib.get_name_to_task()
     self.assertNotEmpty(tasks)
+    for task_name in (
+        'AAEarnings22SpeechTranscription',
+        'AAEarnings22ChunkedSpeechTranscription',
+        'AAVoxPopuliSpeechTranscription',
+    ):
+      self.assertIn(task_name, tasks)
     for name, task_cls in tasks.items():
       metadata = task_cls.metadata
       for field_name, value in (

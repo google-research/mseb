@@ -115,6 +115,11 @@ except ImportError:
   pass
 
 try:
+  from .transcriptions.speech.artificial_analysis import *
+except ImportError:
+  pass
+
+try:
   from .transcriptions.speech.svq import *
 except ImportError:
   pass
