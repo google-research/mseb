@@ -1,0 +1,9 @@
+{
+  "name": "gemini-3.5-transcribe",
+  "url": "https://aistudio.google.com/docs/models/gemini-3.5-transcribe",
+  "org": "Google",
+  "model_type": "ASR",
+  "open_weights": false,
+  "architecture": "Gemini 3.5 Transcribe ASR Model",
+  "params": "—"
+}
