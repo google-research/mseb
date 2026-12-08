@@ -19,12 +19,15 @@ from __future__ import annotations
 import collections
 import math
 import os
+import re
 import tempfile
 import threading
-from typing import Optional, Union
+from typing import Any, Dict, List, Optional, Sequence, Union
 
 import pandas as pd
+from src.config import MetricDirection
 from src.config import ModelType
+from src.config import MSEB_TASKS
 from src.config import ORDERED_TASK_KEYS
 
 
@@ -121,6 +124,8 @@ def format_dataframe_for_display(
     is_overall: bool = True,
     task_key: Optional[str] = None,
     add_rank: bool = True,
+    link_scores: bool = True,
+    numeric_scores: bool = False,
 ) -> pd.DataFrame:
   """Converts a raw numeric DataFrame into a UI-ready presentation DataFrame.
 
@@ -136,6 +141,10 @@ def format_dataframe_for_display(
     is_overall: Whether this is the overall summary leaderboard.
     task_key: Optional task key for task-specific tables.
     add_rank: Whether to prepend a Rank column.
+    link_scores: Whether to wrap numeric scores with Markdown links when a
+      corresponding ``__url`` column is present.
+    numeric_scores: Keep score columns as floats (NaN when missing) so the table
+      sorts numerically; see ``build_table_value`` for display text.
 
   Returns:
     Formatted DataFrame ready for display.
@@ -148,7 +157,10 @@ def format_dataframe_for_display(
 
   # 1. Add Rank column at position 0 if requested
   if add_rank and "Rank" not in display_df.columns:
-    ranks = [format_rank_badge(i + 1) for i in range(len(display_df))]
+    if numeric_scores:
+      ranks = list(range(1, len(display_df) + 1))
+    else:
+      ranks = [format_rank_badge(i + 1) for i in range(len(display_df))]
     display_df.insert(0, "Rank", ranks)
 
   # 2. Convert Model name to Markdown link if url present
@@ -183,7 +195,9 @@ def format_dataframe_for_display(
       "Available on Hub",
       "#Params (B)",
   }
-  for col in list(display_df.columns):
+  # With numeric_scores, scores stay floats and build_table_value formats them.
+  cols_to_format = [] if numeric_scores else list(display_df.columns)
+  for col in cols_to_format:
     if col not in non_numeric_cols and not col.endswith("__url"):
       url_col = f"{col}__url"
       has_url = url_col in display_df.columns
@@ -195,7 +209,7 @@ def format_dataframe_for_display(
         return formatted
 
       if pd.api.types.is_numeric_dtype(display_df[col]) or has_url:
-        if has_url:
+        if has_url and link_scores:
           display_df[col] = [
               _fmt_cell(v, u)
               for v, u in zip(display_df[col], display_df[url_col])
@@ -231,6 +245,139 @@ def format_dataframe_for_display(
     display_df = display_df[lead + ds_cols]
 
   return display_df
+
+
+# Columns that never carry a score (so get no direction arrow).
+_LABEL_FREE_COLS = frozenset({"Rank", "Model", "Tags"})
+_ARROW_UP = "↑"
+_ARROW_DOWN = "↓"
+_ARROW_SUFFIX_RE = re.compile(r"\s*[↑↓⬆⬇]\ufe0f?$")
+
+
+def score_header_labels(
+    columns: Sequence[str], task_key: Optional[str] = None
+) -> Dict[str, str]:
+  """Maps score columns to headers ending in a better-direction arrow.
+
+  The Overall Average and every Task Average are higher-is-better (↑). Raw
+  metric columns of a lower-is-better task (Transcription WER, both the
+  Overall task column and its dataset columns) get ↓, and that task's Task
+  Average is labeled as 100 - WER.
+
+  Args:
+    columns: Internal column names in display order.
+    task_key: Task tab key, or None for the Overall table.
+
+  Returns:
+    Dict of internal column name -> header label (score columns only).
+  """
+  spec = MSEB_TASKS.get(task_key) if task_key else None
+  lower_better = (
+      spec is not None
+      and spec.metric_direction == MetricDirection.LOWER_IS_BETTER
+  )
+  labels: Dict[str, str] = {}
+  for col in columns:
+    if col in _LABEL_FREE_COLS:
+      continue
+    base = _ARROW_SUFFIX_RE.sub("", str(col))
+    if task_key is None:
+      # Overall task columns show the raw task metric (Transcription: mean
+      # WER, lower is better); only the Average is normalized.
+      col_spec = MSEB_TASKS.get(base.lower())
+      col_lower = (
+          col_spec is not None
+          and col_spec.metric_direction == MetricDirection.LOWER_IS_BETTER
+      )
+      labels[col] = f"{base} {_ARROW_DOWN if col_lower else _ARROW_UP}"
+    elif col == "Task Average" and lower_better:
+      labels[col] = f"Task Average (100 - {spec.primary_metric}) {_ARROW_UP}"
+    elif col == "Task Average":
+      labels[col] = f"{base} {_ARROW_UP}"
+    else:
+      labels[col] = f"{base} {_ARROW_DOWN if lower_better else _ARROW_UP}"
+  return labels
+
+
+def _numeric_cols(df: pd.DataFrame) -> List[str]:
+  return [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+
+
+def table_datatypes(df: pd.DataFrame) -> List[str]:
+  """Returns Gradio column datatypes: numeric columns sort as numbers."""
+  numeric = set(_numeric_cols(df))
+  return ["number" if c in numeric else "markdown" for c in df.columns]
+
+
+def build_table_value(
+    df: pd.DataFrame, header_labels: Optional[Dict[str, str]] = None
+) -> Any:
+  """Wraps a display frame so Gradio sorts raw numbers but shows text.
+
+  Numeric cells keep their float value (missing scores become null, which
+  Gradio sorts like 0, i.e. last when descending) while the Styler supplies
+  the 2-decimal / "—" display text.
+
+  Args:
+    df: Display frame from
+      ``format_dataframe_for_display(numeric_scores=True)``.
+    header_labels: Optional internal column name -> header label mapping.
+
+  Returns:
+    A Styler (or the relabeled empty frame) for ``gr.DataFrame(value=...)``.
+  """
+  out = df.rename(columns=header_labels or {})
+  if out.empty:
+    return out
+  numeric = _numeric_cols(out)
+  for col in numeric:
+    if out[col].isna().any():
+      out[col] = out[col].astype(object).where(out[col].notna(), None)
+  formatters = {
+      c: (
+          (lambda v: format_score(v, precision=0))
+          if c == "Rank"
+          else (lambda v: format_score(v, precision=2))
+      )
+      for c in numeric
+  }
+  return out.style.format(formatters)
+
+
+def build_csv_export_df(
+    source_df: pd.DataFrame,
+    display_columns: Sequence[str],
+    header_labels: Optional[Dict[str, str]] = None,
+) -> pd.DataFrame:
+  """Builds a plain CSV frame: numeric scores, plain model names, URL column.
+
+  Args:
+    source_df: Pre-formatting numeric frame in display row order (carries plain
+      ``Model`` names and the ``url`` column).
+    display_columns: Internal column names in display order (``Rank`` is
+      regenerated as 1..N).
+    header_labels: Optional header labels; direction arrows are stripped.
+
+  Returns:
+    DataFrame ready for ``write_summary_csv`` (missing scores stay NaN, so
+    they export as empty cells).
+  """
+  src = source_df.reset_index(drop=True)
+  # Collect columns first; inserting one at a time fragments wide frames.
+  cols: Dict[str, Any] = {}
+  for col in display_columns:
+    if col == "Rank":
+      cols["Rank"] = range(1, len(src) + 1)
+    elif col in src.columns:
+      cols[col] = src[col]
+      if col == "Model" and "url" in src.columns:
+        urls = src["url"].fillna("").astype(str)
+        cols["Model URL"] = urls.where(urls.str.startswith("http"), "")
+  out = pd.DataFrame(cols, index=src.index)
+  csv_labels = {
+      k: _ARROW_SUFFIX_RE.sub("", v) for k, v in (header_labels or {}).items()
+  }
+  return out.rename(columns=csv_labels)
 
 
 def clean_nan_values(df: pd.DataFrame, placeholder: str = "—") -> pd.DataFrame:

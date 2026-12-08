@@ -293,6 +293,7 @@ class EvaluationRecord:
   eval_splits: List[str] = dataclasses.field(default_factory=list)
   eval_langs: List[str] = dataclasses.field(default_factory=list)
   source_file: str = ""
+  is_internal: bool = False
 
   def get_score(
       self, metric_name: str, default: Optional[float] = None

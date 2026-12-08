@@ -24,7 +24,8 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Any, Dict, List, Optional, Tuple
+import re
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -45,6 +46,7 @@ from src.data.models import EvaluationRecord
 from src.data.models import LeaderboardData
 from src.data.models import ModelEntry
 from src.data.models import ModelScores
+from src.data.models import TaskMetadata
 from src.data.models import TaskScoreSummary
 from src.data.parser import discover_models
 from src.data.parser import load_all_evaluation_data
@@ -82,7 +84,7 @@ def _format_model_tags(entry: ModelEntry) -> str:
   return ", ".join(tags)
 
 
-def _format_dataset_display_name(dataset_name: str, task_key: str) -> str:
+def format_dataset_display_name(dataset_name: str, task_key: str) -> str:
   """Formats dataset display name for task tables and column selectors."""
   match task_key.lower().strip():
     case "transcription":
@@ -102,9 +104,45 @@ def _format_dataset_display_name(dataset_name: str, task_key: str) -> str:
       return dataset_name
 
 
+def collect_datasets_by_task(
+    records: Sequence[EvaluationRecord],
+) -> Dict[str, set[str]]:
+  """Maps each ordered task key to dataset names present in active tasks.
+
+  This is the shared imputation denominator: every builder that averages over
+  a task's datasets imputes the datasets in this set that a model is missing.
+
+  Args:
+    records: Evaluation records (typically filtered only by task facets).
+
+  Returns:
+    Dict from every key in ORDERED_TASK_KEYS to its active dataset names.
+  """
+  by_task: Dict[str, set[str]] = {t: set() for t in ORDERED_TASK_KEYS}
+  for rec in records:
+    tname = rec.task_name.lower().strip()
+    if tname in by_task and _is_active_task(tname):
+      by_task[tname].add(rec.dataset_name)
+  return by_task
+
+
+def mean_main_score(records: Sequence[EvaluationRecord]) -> Optional[float]:
+  """Returns the mean finite main score across records, or None if none."""
+  vals: List[float] = []
+  for rec in records:
+    try:
+      val = float(rec.main_score_value)
+    except (TypeError, ValueError):
+      continue
+    if math.isfinite(val):
+      vals.append(val)
+  return sum(vals) / len(vals) if vals else None
+
+
 def build_overall_dataframe(
     records: Optional[List[EvaluationRecord]] = None,
     models: Optional[List[ModelEntry]] = None,
+    all_datasets_by_task: Optional[Dict[str, set[str]]] = None,
 ) -> pd.DataFrame:
   """Builds the master summary DataFrame for the Overall Leaderboard tab.
 
@@ -112,6 +150,9 @@ def build_overall_dataframe(
       records: List of parsed EvaluationRecord objects.
       models: Optional list of discovered ModelEntry objects. If None, extracted
         from records.
+      all_datasets_by_task: Optional mapping from task key to active dataset
+        names used as the denominator when imputing missing datasets in task
+        means. Defaults to all datasets discovered in ``records``.
 
   Returns:
       pd.DataFrame sorted descending by 'Average ⬆️' with task score columns,
@@ -169,6 +210,12 @@ def build_overall_dataframe(
     if not math.isnan(norm_s):
       svq_dataset_scores[mid][tname].setdefault(ds, []).append(norm_s)
 
+  discovered_ds_by_task = (
+      all_datasets_by_task
+      if all_datasets_by_task is not None
+      else collect_datasets_by_task(records or [])
+  )
+
   # 3. Build row per model
   rows: List[Dict[str, Any]] = []
   for mid, entry in models_dict.items():
@@ -190,15 +237,22 @@ def build_overall_dataframe(
         row[f"{col_name}__url"] = get_source_file_url(src_f)
 
       if t_raw_ds:
-        # Average per dataset first (handles multiple noise runs/subtasks)
+        # Average per dataset first (handles multiple noise runs/subtasks),
+        # then impute missing active datasets in this task (0.0 for
+        # higher-is-better tasks; 1.0 = 100% WER = 0.0 normalized score for
+        # lower-is-better transcription).
+        task_ds_pool = sorted(
+            set(discovered_ds_by_task.get(t, set())) | set(t_raw_ds.keys())
+        )
+        missing_impute = 1.0 if t == "transcription" else 0.0
         ds_means = [
-            sum(scores) / len(scores) for scores in t_raw_ds.values() if scores
+            sum(t_raw_ds[ds]) / len(t_raw_ds[ds])
+            if t_raw_ds.get(ds)
+            else missing_impute
+            for ds in task_ds_pool
         ]
-        if ds_means:
-          task_raw_mean = sum(ds_means) / len(ds_means)
-          row[col_name] = format_score_for_task_table(task_raw_mean)
-        else:
-          row[col_name] = np.nan
+        task_raw_mean = sum(ds_means) / len(ds_means)
+        row[col_name] = format_score_for_task_table(task_raw_mean)
       else:
         row[col_name] = np.nan
 
@@ -211,10 +265,9 @@ def build_overall_dataframe(
         try:
           f_val = float(disp_val)
           if t == "transcription":
-            # TODO(mseb-dev): Clamp with max(0.0, 100.0 - f_val) to match
-            # normalize_metric_for_svq so WER > 100% does not score below
-            # missing tasks (0.0).
-            norm_val = 100.0 - f_val
+            # Clamp to match normalize_metric_for_svq so WER > 100% does not
+            # score below missing tasks (0.0).
+            norm_val = max(0.0, 100.0 - f_val)
           else:
             norm_val = f_val
           task_norm_scores.append(norm_val)
@@ -267,6 +320,7 @@ def build_task_dataframe(
     records: Optional[List[EvaluationRecord]],
     task_name: str,
     models: Optional[List[ModelEntry]] = None,
+    all_datasets_by_task: Optional[Dict[str, set[str]]] = None,
 ) -> pd.DataFrame:
   """Builds a fine-grained DataFrame for an individual MSEB task tab.
 
@@ -274,6 +328,10 @@ def build_task_dataframe(
       records: List of parsed EvaluationRecord objects.
       task_name: Normalized task key (e.g. 'reasoning', 'classification').
       models: Optional list of discovered ModelEntry objects.
+      all_datasets_by_task: Optional mapping from task key to the active dataset
+        names that define the imputation denominator (and columns), matching
+        ``build_overall_dataframe``. Defaults to datasets present in
+        ``records``.
 
   Returns:
       pd.DataFrame with columns ['Model', 'Tags', <Dataset_1>, ..., <Dataset_N>,
@@ -290,14 +348,13 @@ def build_task_dataframe(
   if not task_records:
     return pd.DataFrame(columns=["Model", "Tags", "Task Average"])
 
-  # Discover all evaluated datasets for this task
+  # Discover all active datasets for this task (evaluated by any visible model
+  # plus any active dataset in the shared imputation denominator).
+  pool_names = {r.dataset_name for r in task_records}
+  if all_datasets_by_task is not None:
+    pool_names |= set(all_datasets_by_task.get(t_clean, set()))
   all_datasets = sorted(
-      list(
-          set(
-              _format_dataset_display_name(r.dataset_name, t_clean)
-              for r in task_records
-          )
-      )
+      {format_dataset_display_name(ds, t_clean) for ds in pool_names}
   )
 
   # Index models evaluated in this task
@@ -305,7 +362,7 @@ def build_task_dataframe(
   dataset_source_files: Dict[str, Dict[str, str]] = {}
   for r in task_records:
     mid = r.model_entry.entry_id
-    ds_name = _format_dataset_display_name(r.dataset_name, t_clean)
+    ds_name = format_dataset_display_name(r.dataset_name, t_clean)
     if mid not in model_recs:
       model_recs[mid] = (r.model_entry, {})
       dataset_source_files[mid] = {}
@@ -341,20 +398,21 @@ def build_task_dataframe(
       scores = ds_dict.get(ds, [])
       if scores:
         mean_s = sum(scores) / len(scores)
+        # Per-dataset values are rounded for display before averaging, so the
+        # Task Average can differ from the Overall task column by <= 0.01.
         disp_s = format_score_for_task_table(mean_s)
         row[ds] = disp_s
         dataset_vals.append(disp_s)
       else:
         row[ds] = np.nan
-        # TODO(mseb-dev): Normalize/invert lower-is-better tasks (e.g.,
-        # transcription WER -> max(0.0, 100.0 - val)) before imputing 0.0 for
-        # missing datasets; otherwise missing entries get 0% WER (100.0 score).
-        dataset_vals.append(0.0)
+        # Impute missing datasets as 0.0 normalized score (100.0% WER for
+        # lower-is-better transcription, 0.0 for higher-is-better tasks).
+        dataset_vals.append(100.0 if t_clean == "transcription" else 0.0)
 
     if dataset_vals:
       avg_val = float(np.mean(dataset_vals))
       if t_clean == "transcription":
-        row["Task Average"] = round(100.0 - avg_val, 2)
+        row["Task Average"] = round(max(0.0, 100.0 - avg_val), 2)
       else:
         row["Task Average"] = round(avg_val, 2)
     else:
@@ -445,7 +503,7 @@ def _build_typed_model_scores(
           try:
             f_val = float(r.main_score_value)
             if not math.isnan(f_val):
-              ds_name = _format_dataset_display_name(r.dataset_name, t)
+              ds_name = format_dataset_display_name(r.dataset_name, t)
               ds_raw_scores.setdefault(ds_name, []).append(f_val)
               norm_s = normalize_metric_for_svq(f_val, r.main_score_name)
               if not math.isnan(norm_s):
@@ -500,6 +558,7 @@ def build_leaderboard_tables(
     records: Optional[List[EvaluationRecord]] = None,
     results_dir: Optional[str] = None,
     models: Optional[List[ModelEntry]] = None,
+    internal_result_prefix: Optional[str] = None,
 ) -> LeaderboardData:
   """High-level coordinator that ingests results and constructs all leaderboard tables.
 
@@ -508,6 +567,8 @@ def build_leaderboard_tables(
       results_dir: Optional directory path to search for results if records is
         None.
       models: Optional list of ModelEntry objects.
+      internal_result_prefix: Optional subdirectory prefix under results_dir
+        whose records should be merged and marked as internal.
 
   Returns:
       LeaderboardData dataclass containing overall_df, task_dfs, models, and
@@ -515,8 +576,12 @@ def build_leaderboard_tables(
   """
   if records is None:
     resolved_dir = resolve_results_dir(results_dir)
-    models = discover_models(resolved_dir)
-    records = load_all_evaluation_data(resolved_dir)
+    models = discover_models(
+        resolved_dir, internal_result_prefix=internal_result_prefix
+    )
+    records = load_all_evaluation_data(
+        resolved_dir, internal_result_prefix=internal_result_prefix
+    )
 
   if models is None:
     models_map = {r.model_entry.entry_id: r.model_entry for r in records or []}
@@ -665,9 +730,8 @@ def compute_dynamic_overall_average(
           f_val = float(val)
           t_key = col.lower().strip()
           if t_key == "transcription":
-            # TODO(mseb-dev): Clamp with max(0.0, 100.0 - f_val) (see
-            # build_overall_dataframe).
-            norm_val = 100.0 - f_val
+            # Clamped as in build_overall_dataframe.
+            norm_val = max(0.0, 100.0 - f_val)
           else:
             norm_val = f_val
           row_scores.append(norm_val)
@@ -745,9 +809,11 @@ def compute_dynamic_task_average(
         except (ValueError, TypeError):
           row_scores.append(0.0)
       else:
-        # TODO(mseb-dev): Normalize/invert lower-is-better tasks before
-        # imputing 0.0 for missing datasets (see build_task_dataframe).
-        row_scores.append(0.0)
+        # Impute missing datasets as 0.0 normalized score (100.0% WER for
+        # lower-is-better transcription, 0.0 for higher-is-better tasks).
+        row_scores.append(
+            100.0 if task_key.lower().strip() == "transcription" else 0.0
+        )
 
     if active_datasets:
       avg_val = float(np.mean(row_scores))
@@ -808,8 +874,14 @@ def filter_models_by_facets(
     weight_filter: str = "All",
     selected_orgs: Optional[List[str]] = None,
     search_query: str = "",
+    strict_empty_selection: bool = False,
 ) -> List[ModelEntry]:
   """Filters ModelEntry objects by model type, asr=truth, weight, org, and query."""
+  if strict_empty_selection:
+    if selected_model_types is not None and not selected_model_types:
+      return []
+    if selected_orgs is not None and not selected_orgs:
+      return []
   type_set = {str(t).strip() for t in selected_model_types or [] if t}
   org_set = {str(o).strip() for o in selected_orgs or [] if o}
   w_norm = (weight_filter or "All").strip().lower()
@@ -844,6 +916,19 @@ def filter_models_by_facets(
   return out
 
 
+def classify_dataset_visibility(
+    records: List[EvaluationRecord],
+) -> Dict[str, str]:
+  """Maps each dataset_name to 'Public' (canonical) or 'Internal'."""
+  public_datasets = {r.dataset_name for r in records if not r.is_internal}
+  return {
+      r.dataset_name: (
+          "Public" if r.dataset_name in public_datasets else "Internal"
+      )
+      for r in records
+  }
+
+
 def filter_records_by_facets(
     records: List[EvaluationRecord],
     *,
@@ -853,14 +938,43 @@ def filter_records_by_facets(
     selected_domains: Optional[List[str]] = None,
     selected_styles: Optional[List[str]] = None,
     selected_durations: Optional[List[str]] = None,
+    selected_visibilities: Optional[List[str]] = None,
+    dataset_visibility: Optional[Dict[str, str]] = None,
+    strict_empty_selection: bool = False,
 ) -> List[EvaluationRecord]:
   """Filters EvaluationRecord entries by model IDs and task facets."""
+  if strict_empty_selection:
+    if selected_visibilities is not None and not selected_visibilities:
+      return []
+    if selected_langs is not None and not selected_langs:
+      return []
+    if (
+        selected_langs is None
+        and selected_lang_groups is not None
+        and not selected_lang_groups
+    ):
+      return []
+    if selected_domains is not None and not selected_domains:
+      return []
+    if (
+        selected_styles is not None
+        and not selected_styles
+        and selected_durations is not None
+        and not selected_durations
+    ):
+      return []
   group_set = {str(g).strip() for g in selected_lang_groups or [] if g}
   lang_set = parse_lang_selection(selected_langs)
   has_lang_filter = bool(group_set or lang_set)
   domain_set = {str(d).strip() for d in selected_domains or [] if d}
   style_set = {str(s).strip() for s in selected_styles or [] if s}
   dur_set = {str(d).strip() for d in selected_durations or [] if d}
+  vis_set = {str(v).strip() for v in selected_visibilities or [] if v}
+  resolved_vis = (
+      dataset_visibility
+      if dataset_visibility is not None
+      else (classify_dataset_visibility(records) if vis_set else {})
+  )
 
   out: List[EvaluationRecord] = []
   for rec in records:
@@ -870,6 +984,8 @@ def filter_records_by_facets(
     ):
       continue
 
+    if vis_set and resolved_vis.get(rec.dataset_name, "Public") not in vis_set:
+      continue
     if has_lang_filter:
       rec_langs = [normalize_lang_code(l) for l in rec.eval_langs or [] if l]
       matches_lang = any(
@@ -943,7 +1059,7 @@ def build_models_catalog_df(
         "Variant": m.sub_config or "Native",
         "Params": info["params"],
         "Architecture": info["architecture"],
-        "Overall Avg ⬆️": f"{avg:.2f}" if avg is not None else "—",
+        "Overall Avg ⬆️": avg if avg is not None else float("nan"),
         "Datasets": len(ds_by_eid.get(m.entry_id, set())),
         "Evaluated Categories": ", ".join(cats) if cats else "—",
         "_sort_avg": avg if avg is not None else -1.0,
@@ -974,7 +1090,35 @@ def build_models_catalog_df(
   return df
 
 
-def build_tasks_catalog_df(records: List[EvaluationRecord]) -> pd.DataFrame:
+def _dataset_url(tm: Optional[TaskMetadata]) -> Optional[str]:
+  """Returns the task's reference URL, else its dataset URL (e.g. HF hub).
+
+  Some references are BibTeX (e.g. FSD50K), so fall back to dataset.path.
+
+  Args:
+    tm: The record's task metadata.
+
+  Returns:
+    An http(s) URL, or None.
+  """
+  if tm is None:
+    return None
+  candidates = [str(tm.reference or "").strip()]
+  if tm.dataset and tm.dataset.path:
+    path = str(tm.dataset.path).strip()
+    candidates.append(path)
+    if re.fullmatch(r"[\w.-]+/[\w.-]+", path):
+      candidates.append(f"https://huggingface.co/datasets/{path}")
+  for url in candidates:
+    if url.startswith(("http://", "https://")):
+      return url
+  return None
+
+
+def build_tasks_catalog_df(
+    records: List[EvaluationRecord],
+    dataset_visibility: Optional[Dict[str, str]] = None,
+) -> pd.DataFrame:
   """Builds a curated Tasks directory DataFrame for the Tasks view."""
   by_ds: Dict[str, Dict[str, Any]] = {}
   for rec in records:
@@ -994,13 +1138,16 @@ def build_tasks_catalog_df(records: List[EvaluationRecord]) -> pd.DataFrame:
           {normalize_lang_code(l) for l in rec.eval_langs or [] if l}
       )
       groups = sorted({get_language_group(l) for l in langs if l})
-      ref = str(tm.reference or "").strip() if tm else ""
-      ds_cell = (
-          f"[{ds}]({ref})" if ref.startswith(("http://", "https://")) else ds
-      )
+      ds_url = _dataset_url(tm)
+      ds_cell = f"[{ds}]({ds_url})" if ds_url else ds
       by_ds[ds] = {
           "Dataset": ds_cell,
           "Category": tname.capitalize(),
+          **(
+              {"Visibility": dataset_visibility.get(ds, "Public")}
+              if dataset_visibility is not None
+              else {}
+          ),
           "Domain(s)": ", ".join(facets["domains"]),
           "Type": ", ".join(facets["styles"] + facets["durations"]),
           "Language(s)": ", ".join(langs) if langs else "—",
@@ -1032,6 +1179,7 @@ def build_tasks_catalog_df(records: List[EvaluationRecord]) -> pd.DataFrame:
         columns=[
             "Dataset",
             "Category",
+            *(["Visibility"] if dataset_visibility is not None else []),
             "Domain(s)",
             "Type",
             "Language(s)",
@@ -1084,6 +1232,8 @@ def compute_filtered_views(
     selected_domains: Optional[List[str]] = None,
     selected_styles: Optional[List[str]] = None,
     selected_durations: Optional[List[str]] = None,
+    selected_visibilities: Optional[List[str]] = None,
+    strict_empty_selection: bool = False,
 ) -> Dict[str, Any]:
   """Recomputes Overall, per-task, Models, Tasks, and KPIs under active filters."""
   filtered_models = filter_models_by_facets(
@@ -1093,18 +1243,28 @@ def compute_filtered_views(
       weight_filter=weight_filter,
       selected_orgs=selected_orgs,
       search_query="",
+      strict_empty_selection=strict_empty_selection,
   )
   allowed_ids = {m.entry_id for m in filtered_models}
 
-  has_task_filter = bool(
-      selected_lang_groups
-      or selected_langs
-      or selected_domains
-      or selected_styles
-      or selected_durations
+  all_recs = data.records or []
+  has_internal_tasks = any(r.is_internal for r in all_recs)
+  dataset_visibility = (
+      classify_dataset_visibility(all_recs) if has_internal_tasks else None
   )
 
-  all_recs = data.records or []
+  def _is_active_sel(sel: Optional[List[str]]) -> bool:
+    return sel is not None if strict_empty_selection else bool(sel)
+
+  has_task_filter = bool(
+      _is_active_sel(selected_lang_groups)
+      or _is_active_sel(selected_langs)
+      or _is_active_sel(selected_domains)
+      or _is_active_sel(selected_styles)
+      or _is_active_sel(selected_durations)
+      or _is_active_sel(selected_visibilities)
+  )
+
   task_only_records = filter_records_by_facets(
       all_recs,
       allowed_entry_ids=None,
@@ -1113,6 +1273,9 @@ def compute_filtered_views(
       selected_domains=selected_domains,
       selected_styles=selected_styles,
       selected_durations=selected_durations,
+      selected_visibilities=selected_visibilities,
+      dataset_visibility=dataset_visibility,
+      strict_empty_selection=strict_empty_selection,
   )
   scoped_records = [
       r for r in task_only_records if r.model_entry.entry_id in allowed_ids
@@ -1124,9 +1287,12 @@ def compute_filtered_views(
   else:
     active_models = filtered_models
 
+  active_ds_by_task = collect_datasets_by_task(task_only_records)
+
   overall_df = build_overall_dataframe(
       records=scoped_records,
       models=active_models,
+      all_datasets_by_task=active_ds_by_task,
   )
   if has_task_filter and not overall_df.empty:
     scoped_cat_cols = [
@@ -1147,6 +1313,7 @@ def compute_filtered_views(
         records=scoped_records,
         task_name=t,
         models=active_models,
+        all_datasets_by_task=active_ds_by_task,
     )
 
   models_df = build_models_catalog_df(
@@ -1166,7 +1333,10 @@ def compute_filtered_views(
             r.model_entry.metadata,
         )["is_asr_truth"]
     ]
-  tasks_df = build_tasks_catalog_df(tasks_catalog_records)
+  tasks_df = build_tasks_catalog_df(
+      tasks_catalog_records,
+      dataset_visibility=dataset_visibility,
+  )
 
   total_langs = len(_collect_normalized_langs(all_recs))
   active_langs = len(_collect_normalized_langs(scoped_records))
@@ -1179,16 +1349,28 @@ def compute_filtered_views(
   active_types = len({r.task_name for r in active_scoped_recs})
   total_types = len(ACTIVE_TASK_KEYS)
 
+  type_filter_active = _is_active_sel(selected_styles) or _is_active_sel(
+      selected_durations
+  )
+  # The UI treats "Type — Style & Length" as one filter card (strict mode), so
+  # it counts once; legacy non-strict callers count styles and durations
+  # separately to preserve the existing KPI semantics.
+  if strict_empty_selection:
+    type_filter_count = 1 if type_filter_active else 0
+  else:
+    type_filter_count = (1 if selected_styles else 0) + (
+        1 if selected_durations else 0
+    )
   active_filter_count = (
-      (1 if selected_model_types else 0)
+      (1 if _is_active_sel(selected_model_types) else 0)
       + (1 if show_asr_truth else 0)
       + (1 if (weight_filter or "All") != "All" else 0)
-      + (1 if selected_orgs else 0)
-      + (1 if selected_lang_groups else 0)
-      + (1 if selected_langs else 0)
-      + (1 if selected_domains else 0)
-      + (1 if selected_styles else 0)
-      + (1 if selected_durations else 0)
+      + (1 if _is_active_sel(selected_orgs) else 0)
+      + (1 if _is_active_sel(selected_lang_groups) else 0)
+      + (1 if _is_active_sel(selected_langs) else 0)
+      + (1 if _is_active_sel(selected_domains) else 0)
+      + type_filter_count
+      + (1 if _is_active_sel(selected_visibilities) else 0)
   )
 
   return {
@@ -1197,6 +1379,7 @@ def compute_filtered_views(
       "models_df": models_df,
       "tasks_df": tasks_df,
       "records": scoped_records,
+      "task_only_records": task_only_records,
       "models": active_models,
       "has_task_filter": has_task_filter,
       "kpis": {

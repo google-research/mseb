@@ -16,20 +16,24 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
+import re
+from typing import Any, Dict, Optional, Tuple
 
 import gradio as gr
 import pandas as pd
 from src.ui.components import create_leaderboard_table
 from src.ui.components import create_search_bar
-from src.ui.components import resolve_table_column_widths
-from src.ui.tabs.about_tab import ABOUT_MARKDOWN
+from src.ui.components import table_payload
 from src.ui.tabs.about_tab import CITATION_BUTTON_TEXT
+from src.ui.tabs.about_tab import render_about_markdown
+
+MODELS_HEADER_LABELS = {"Overall Avg ⬆️": "Overall Avg ↑"}
+_MD_LINK_TEXT_RE = re.compile(r"^\[(.*)\]\([^)]*\)$")
 
 
-def create_home_view() -> Dict[str, Any]:
+def create_home_view(kpis: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
   """Builds the Home overview, methodology, submission guide, and citation view."""
-  gr.Markdown(ABOUT_MARKDOWN, elem_classes=["markdown-text"])
+  gr.Markdown(render_about_markdown(kpis), elem_classes=["markdown-text"])
   with gr.Accordion("BibTeX Citation", open=True):
     gr.Textbox(
         value=CITATION_BUTTON_TEXT.strip(),
@@ -54,8 +58,61 @@ def _filter_df_by_text(df: pd.DataFrame | None, query: str) -> pd.DataFrame:
   return df[mask].reset_index(drop=True)
 
 
-def create_models_view(initial_models_df: pd.DataFrame) -> Dict[str, Any]:
-  """Builds the Models catalog section synced with Model filters."""
+def filter_models_by_name(df: pd.DataFrame | None, query: str) -> pd.DataFrame:
+  """Keeps rows whose Model name (link text, not URL) contains the query."""
+  if df is None:
+    return pd.DataFrame()
+  clean = (query or "").strip().lower()
+  if not clean or df.empty or "Model" not in df.columns:
+    return df
+  names = (
+      df["Model"].astype(str).str.replace(_MD_LINK_TEXT_RE, r"\1", regex=True)
+  )
+  return df[names.str.lower().str.contains(clean, regex=False)].reset_index(
+      drop=True
+  )
+
+
+def render_models_view(
+    df: pd.DataFrame | None, table_query: str, name_query: str
+) -> Tuple[str, Any, Any]:
+  """Returns (count markdown, empty-banner update, table update)."""
+  filtered = _filter_df_by_text(
+      filter_models_by_name(df, name_query), table_query
+  )
+  return (
+      f"## Models ({len(filtered)} matching)",
+      gr.update(visible=filtered.empty),
+      gr.update(**table_payload(filtered, MODELS_HEADER_LABELS)),
+  )
+
+
+def render_tasks_view(
+    df: pd.DataFrame | None, table_query: str
+) -> Tuple[str, Any, Any]:
+  """Returns (count markdown, empty-banner update, table update)."""
+  filtered = _filter_df_by_text(df, table_query)
+  return (
+      f"## Tasks ({len(filtered)} matching)",
+      gr.update(visible=filtered.empty),
+      gr.update(**table_payload(filtered)),
+  )
+
+
+def create_models_view(
+    initial_models_df: pd.DataFrame,
+    name_filter_box: Optional[gr.Textbox] = None,
+) -> Dict[str, Any]:
+  """Builds the Models catalog section synced with Model filters.
+
+  Args:
+    initial_models_df: Models catalog frame.
+    name_filter_box: Shared sidebar Model Name filter; when given, its input
+      also re-filters this view.
+
+  Returns:
+    Component handles for wiring global filter updates.
+  """
   models_state = gr.State(value=initial_models_df)
   count_md = gr.Markdown(
       f"## Models ({len(initial_models_df)} matching)",
@@ -70,29 +127,22 @@ def create_models_view(initial_models_df: pd.DataFrame) -> Dict[str, Any]:
   empty_html = gr.HTML(
       value=(
           '<div class="empty-filter-banner">No models match the active Model'
-          " filters. Click <strong>Reset</strong> in the Filters pane to"
-          " clear.</div>"
+          " filters or search query. Clear the search box or click"
+          " <strong>Reset</strong> in the Filters pane to restore all"
+          " models.</div>"
       ),
       visible=initial_models_df.empty,
   )
-  table = create_leaderboard_table(initial_models_df)
+  table = create_leaderboard_table(initial_models_df, MODELS_HEADER_LABELS)
 
-  def _on_search(df: pd.DataFrame, query: str):
-    filtered = _filter_df_by_text(df, query)
-    return (
-        f"## Models ({len(filtered)} matching)",
-        gr.update(visible=filtered.empty),
-        gr.update(
-            value=filtered,
-            column_widths=resolve_table_column_widths(filtered),
-        ),
+  if name_filter_box is None:
+    name_filter_box = gr.Textbox(value="", visible=False)
+  for trigger in (search_box, name_filter_box):
+    trigger.input(
+        fn=render_models_view,
+        inputs=[models_state, search_box, name_filter_box],
+        outputs=[count_md, empty_html, table],
     )
-
-  search_box.input(
-      fn=_on_search,
-      inputs=[models_state, search_box],
-      outputs=[count_md, empty_html, table],
-  )
 
   return {
       "state": models_state,
@@ -100,7 +150,6 @@ def create_models_view(initial_models_df: pd.DataFrame) -> Dict[str, Any]:
       "search_box": search_box,
       "empty_html": empty_html,
       "table": table,
-      "filter_fn": _filter_df_by_text,
   }
 
 
@@ -120,27 +169,17 @@ def create_tasks_view(initial_tasks_df: pd.DataFrame) -> Dict[str, Any]:
   empty_html = gr.HTML(
       value=(
           '<div class="empty-filter-banner">'
-          "No tasks match the active Task filters. Click <strong>Reset</strong>"
-          " in the Filters pane to clear."
+          "No tasks match the active Task filters or search query. Clear the"
+          " search box or click <strong>Reset</strong> in the Filters pane to"
+          " restore all tasks."
           "</div>"
       ),
       visible=initial_tasks_df.empty,
   )
   table = create_leaderboard_table(initial_tasks_df)
 
-  def _on_search(df: pd.DataFrame, query: str):
-    filtered = _filter_df_by_text(df, query)
-    return (
-        f"## Tasks ({len(filtered)} matching)",
-        gr.update(visible=filtered.empty),
-        gr.update(
-            value=filtered,
-            column_widths=resolve_table_column_widths(filtered),
-        ),
-    )
-
   search_box.input(
-      fn=_on_search,
+      fn=render_tasks_view,
       inputs=[tasks_state, search_box],
       outputs=[count_md, empty_html, table],
   )
@@ -151,5 +190,4 @@ def create_tasks_view(initial_tasks_df: pd.DataFrame) -> Dict[str, Any]:
       "search_box": search_box,
       "empty_html": empty_html,
       "table": table,
-      "filter_fn": _filter_df_by_text,
   }

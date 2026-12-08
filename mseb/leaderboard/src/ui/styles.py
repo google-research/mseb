@@ -19,19 +19,107 @@ CUSTOM_CSS = """
    MSEB Leaderboard Custom Stylesheet (MAEB-Inspired Layout + Uniform Cards)
    ========================================================================== */
 
+/* Theme tokens. Every color below must come from these variables so the
+   `.dark` overrides (set by Gradio on <body> for dark mode) apply. */
 :root {
     --primary-color: #2563eb;
     --primary-hover: #1d4ed8;
     --primary-soft: #eff6ff;
+    --primary-soft-strong: #dbeafe;
+    --primary-border: #bfdbfe;
+    --primary-border-strong: #93c5fd;
+    --primary-text-strong: #1e3a8a;
+    --link-color: #1d4ed8;
     --bg-page: #f8fafc;
+    --bg-topbar: rgba(255, 255, 255, 0.97);
     --bg-card: #ffffff;
+    --bg-subtle: #f8fafc;
     --bg-muted: #f1f5f9;
+    --bg-muted-strong: #e2e8f0;
+    --border-soft: #f1f5f9;
     --border-color: #e2e8f0;
     --border-strong: #cbd5e1;
+    --border-faint: #94a3b8;
     --text-main: #0f172a;
+    --text-strong: #1e293b;
+    --text-body: #334155;
     --text-muted: #475569;
     --text-subtle: #64748b;
+    --text-faint: #94a3b8;
+    --text-on-primary: #ffffff;
+    --info-soft: #e0f2fe;
+    --info-border: #bae6fd;
+    --info-text: #0369a1;
+    --banner-gradient: linear-gradient(135deg, #eff6ff 0%, #f0fdfa 100%);
+    --warn-soft: #fffbeb;
+    --warn-border: #fde68a;
+    --warn-text: #92400e;
+    --ok-soft: #dcfce7;
+    --ok-border: #86efac;
+    --ok-text: #166534;
     --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.dark {
+    color-scheme: dark;
+    --primary-color: #3b82f6;
+    --primary-hover: #60a5fa;
+    --primary-soft: #172554;
+    --primary-soft-strong: #1e3a8a;
+    --primary-border: #1e40af;
+    --primary-border-strong: #3b82f6;
+    --primary-text-strong: #bfdbfe;
+    --link-color: #93c5fd;
+    --bg-page: #0b0f19;
+    --bg-topbar: rgba(17, 24, 39, 0.97);
+    --bg-card: #111827;
+    --bg-subtle: #172033;
+    --bg-muted: #1f2937;
+    --bg-muted-strong: #334155;
+    --border-soft: #1f2937;
+    --border-color: #334155;
+    --border-strong: #475569;
+    --border-faint: #64748b;
+    --text-main: #f1f5f9;
+    --text-strong: #e2e8f0;
+    --text-body: #cbd5e1;
+    --text-muted: #a3b1c6;
+    --text-subtle: #94a3b8;
+    --text-faint: #7c8ba1;
+    --info-soft: #0c4a6e;
+    --info-border: #075985;
+    --info-text: #7dd3fc;
+    --banner-gradient: linear-gradient(135deg, #172554 0%, #042f2e 100%);
+    --warn-soft: #422006;
+    --warn-border: #854d0e;
+    --warn-text: #fcd34d;
+    --ok-soft: #052e16;
+    --ok-border: #166534;
+    --ok-text: #86efac;
+}
+
+/* The viewport scrollbar belongs to <html>, above Gradio's body.dark. */
+html:has(body.dark) {
+    color-scheme: dark;
+}
+
+/* Gradio-native links (e.g. Markdown links in gr.Dataframe cells on the
+   Models/Tasks pages) default to dark blue; lighten them in dark mode. */
+.dark .gradio-container {
+    --link-text-color: var(--link-color);
+    --link-text-color-hover: #bfdbfe;
+    --link-text-color-visited: var(--link-color);
+    --link-text-color-active: #bfdbfe;
+}
+
+.dark .gradio-container a {
+    color: var(--link-color);
+}
+
+.dark .gradio-container input::placeholder,
+.dark .gradio-container textarea::placeholder {
+    color: var(--text-subtle) !important;
+    opacity: 1;
 }
 
 html,
@@ -43,12 +131,22 @@ gradio-app {
 
 .gradio-container {
     width: 100% !important;
-    max-width: min(1600px, 100%) !important;
+    max-width: 100% !important;
     margin: 0 auto !important;
-    padding-top: 0.35rem !important;
+    padding: 0.35rem 3rem !important;
+    box-sizing: border-box !important;
     background: var(--bg-page) !important;
     overflow-x: clip !important;
     overflow-y: visible !important;
+}
+
+.gradio-container .app,
+.gradio-container .fillable,
+.gradio-container > .main,
+.gradio-container > .main > .wrap,
+.gradio-container .contain {
+    width: 100% !important;
+    max-width: 100% !important;
 }
 
 /* ==========================================================================
@@ -58,7 +156,7 @@ gradio-app {
     position: sticky !important;
     top: 0 !important;
     z-index: 1000 !important;
-    background: rgba(255, 255, 255, 0.97) !important;
+    background: var(--bg-topbar) !important;
     backdrop-filter: blur(8px) !important;
     border: 1px solid var(--border-color) !important;
     border-radius: 0.75rem !important;
@@ -105,7 +203,7 @@ gradio-app {
     height: 30px;
     border-radius: 8px;
     background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 55%, #0d9488 100%);
-    color: #ffffff;
+    color: var(--text-on-primary);
     font-weight: 800;
     font-size: 0.95rem;
     letter-spacing: -0.02em;
@@ -146,7 +244,7 @@ button.mseb-nav-btn:hover {
 
 .mseb-nav-active button,
 button.mseb-nav-active {
-    color: var(--primary-color) !important;
+    color: var(--link-color) !important;
     border-bottom: 2.5px solid var(--primary-color) !important;
     background: transparent !important;
 }
@@ -165,8 +263,8 @@ button.mseb-nav-active {
     min-height: 34px;
     border-radius: 0.5rem;
     border: 1px solid var(--border-color);
-    background: #ffffff;
-    color: #334155 !important;
+    background: var(--bg-card);
+    color: var(--text-body) !important;
     font-size: 0.82rem;
     font-weight: 600;
     text-decoration: none !important;
@@ -176,7 +274,7 @@ button.mseb-nav-active {
 
 .mseb-ext-link:hover {
     border-color: var(--primary-color);
-    color: var(--primary-color) !important;
+    color: var(--link-color) !important;
     background: var(--primary-soft);
 }
 
@@ -184,8 +282,8 @@ button.mseb-nav-active {
 button.mseb-filters-toggle-btn {
     border-radius: 0.5rem !important;
     border: 1px solid var(--border-strong) !important;
-    background: #ffffff !important;
-    color: #1e293b !important;
+    background: var(--bg-card) !important;
+    color: var(--text-strong) !important;
     font-size: 0.82rem !important;
     font-weight: 600 !important;
     padding: 0.38rem 0.78rem !important;
@@ -198,14 +296,14 @@ button.mseb-filters-toggle-btn {
 
 .mseb-filters-toggle-btn button:hover {
     border-color: var(--primary-color) !important;
-    color: var(--primary-color) !important;
+    color: var(--link-color) !important;
     background: var(--primary-soft) !important;
 }
 
 .mseb-filters-toggle-active button {
-    border-color: #93c5fd !important;
-    background: #eff6ff !important;
-    color: #1d4ed8 !important;
+    border-color: var(--primary-border-strong) !important;
+    background: var(--primary-soft) !important;
+    color: var(--link-color) !important;
 }
 
 /* ==========================================================================
@@ -217,31 +315,76 @@ button.mseb-filters-toggle-btn {
     overflow: visible !important;
 }
 
+/* The Filters pane (and its collapsed rail) sit leftmost; the Details pane
+   stays immediately right of the table. */
+.mseb-filters-sidebar,
+.mseb-filters-rail {
+    order: -1 !important;
+}
+
+/* Drag-to-resize affordance on the inner edge of the side panes. */
+.mseb-filters-sidebar.mseb-resize-hot {
+    box-shadow: inset -3px 0 0 var(--primary-color) !important;
+}
+
+.mseb-detail-pane.mseb-resize-hot {
+    box-shadow: inset 3px 0 0 var(--primary-color) !important;
+}
+
+body.mseb-resizing,
+body.mseb-resizing * {
+    cursor: col-resize !important;
+    user-select: none !important;
+}
+
+.mseb-filters-rail {
+    position: sticky !important;
+    top: var(--mseb-sticky-top, 4.5rem) !important;
+    align-self: flex-start !important;
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
 .mseb-main-col {
     flex: 1 1 0% !important;
+    width: 100% !important;
+    max-width: 100% !important;
     min-width: 0 !important;
 }
 
 .mseb-main-col > div,
-.mseb-main-col .column {
+.mseb-main-col .column,
+.mseb-main-col .tabs,
+.mseb-main-col .tabitem {
     flex: 0 0 auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
     height: auto !important;
 }
 
+/* Side panes stay pinned below the top bar. Their max-height leaves room for
+   Gradio's footer: a sticky pane taller than the space above the footer is
+   pushed up under the top bar at the bottom of the page. */
 .mseb-filters-sidebar {
     position: sticky !important;
-    top: 4.5rem !important;
+    top: var(--mseb-sticky-top, 4.5rem) !important;
     align-self: flex-start !important;
-    max-height: calc(100vh - 7.75rem) !important;
+    max-height: calc(100vh - var(--mseb-sticky-top, 4.5rem) - 4.5rem) !important;
     flex-wrap: nowrap !important;
     overflow-x: hidden !important;
     overflow-y: auto !important;
     box-sizing: border-box !important;
-    flex: 0 0 340px !important;
-    width: 340px !important;
-    max-width: 340px !important;
-    min-width: 310px !important;
-    background: #ffffff !important;
+    /* Width is user-adjustable (drag the right edge); see head JS. */
+    flex: 0 0 var(--mseb-filters-w, 340px) !important;
+    width: var(--mseb-filters-w, 340px) !important;
+    max-width: var(--mseb-filters-w, 340px) !important;
+    min-width: 0 !important;
+    background: var(--bg-card) !important;
     border: 1px solid var(--border-color) !important;
     border-radius: 0.75rem !important;
     padding: 0.8rem 0.85rem !important;
@@ -253,6 +396,8 @@ button.mseb-filters-toggle-btn {
 .mseb-filters-sidebar > div,
 .mseb-filter-group,
 .mseb-filter-group > div,
+.mseb-filter-group-body,
+.mseb-filter-group-body > div,
 .mseb-subfilter-card,
 .mseb-subfilter-card > div {
     flex: 0 0 auto !important;
@@ -260,8 +405,18 @@ button.mseb-filters-toggle-btn {
     min-height: 0 !important;
 }
 
+.mseb-filter-group-body {
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    gap: 0.45rem !important;
+}
+
 .mseb-subfilter-card {
-    background: #ffffff !important;
+    background: var(--bg-card) !important;
     border: 1px solid var(--border-color) !important;
     border-radius: 0.6rem !important;
     padding: 0.5rem 0.6rem !important;
@@ -338,8 +493,8 @@ a.mseb-compact-btn {
     min-height: 30px !important;
     border-radius: 0.42rem !important;
     border: 1px solid var(--border-strong) !important;
-    background: #ffffff !important;
-    color: #334155 !important;
+    background: var(--bg-card) !important;
+    color: var(--text-body) !important;
     width: auto !important;
     min-width: max-content !important;
     white-space: nowrap !important;
@@ -352,12 +507,18 @@ a.mseb-compact-btn {
 a.mseb-compact-btn:hover {
     background: var(--bg-muted) !important;
     border-color: var(--primary-color) !important;
-    color: var(--primary-color) !important;
+    color: var(--link-color) !important;
+}
+
+/* ▲/▼ Model & Task Filters pane toggles: ~70% of the compact-button glyph. */
+.mseb-compact-btn.mseb-pane-toggle button,
+button.mseb-compact-btn.mseb-pane-toggle {
+    font-size: 0.54rem !important;
 }
 
 /* Filter Cards (Model Filters vs Task Filters) */
 .mseb-filter-group {
-    background: #f8fafc !important;
+    background: var(--bg-subtle) !important;
     border: 1px solid var(--border-color) !important;
     border-radius: 0.65rem !important;
     padding: 0.68rem 0.72rem !important;
@@ -382,7 +543,7 @@ a.mseb-compact-btn:hover {
 
 /* Switch Toggle for Show asr=truth results */
 .mseb-switch-toggle {
-    background: #ffffff !important;
+    background: var(--bg-card) !important;
     border: 1px solid var(--border-color) !important;
     border-radius: 0.5rem !important;
     padding: 0.42rem 0.65rem !important;
@@ -407,9 +568,9 @@ a.mseb-compact-btn:hover {
 
 .mseb-segmented-radio .wrap {
     display: grid !important;
-    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) !important;
     gap: 0.2rem !important;
-    background: #e2e8f0 !important;
+    background: var(--bg-muted-strong) !important;
     padding: 0.2rem !important;
     border-radius: 0.5rem !important;
 }
@@ -419,21 +580,22 @@ a.mseb-compact-btn:hover {
     align-items: center !important;
     justify-content: center !important;
     text-align: center !important;
-    padding: 0.34rem 0.25rem !important;
+    padding: 0.34rem 0.42rem !important;
     border-radius: 0.375rem !important;
     border: none !important;
     background: transparent !important;
-    color: #475569 !important;
-    font-size: 0.75rem !important;
+    color: var(--text-body) !important;
+    font-size: 0.72rem !important;
     font-weight: 600 !important;
+    white-space: nowrap !important;
     cursor: pointer !important;
     margin: 0 !important;
 }
 
 .mseb-segmented-radio label:has(input:checked),
 .mseb-segmented-radio label.selected {
-    background: #ffffff !important;
-    color: var(--primary-color) !important;
+    background: var(--bg-card) !important;
+    color: var(--link-color) !important;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08) !important;
 }
 
@@ -475,24 +637,28 @@ a.mseb-compact-btn:hover {
     font-size: 0.75rem !important;
     font-weight: 600 !important;
     border: 1px solid var(--border-strong) !important;
-    background: #ffffff !important;
-    color: #334155 !important;
+    background: var(--bg-card) !important;
+    color: var(--text-body) !important;
     cursor: pointer !important;
     margin: 0 !important;
     transition: all 0.12s ease !important;
 }
 
-.mseb-pill-group input[type="checkbox"] {
-    width: 12px !important;
-    height: 12px !important;
+.mseb-pill-group input[type="checkbox"],
+.column-selector-group input[type="checkbox"],
+.mseb-switch-toggle input[type="checkbox"] {
+    width: 13px !important;
+    height: 13px !important;
     margin: 0 !important;
+    border: 1.5px solid var(--border-faint) !important;
+    accent-color: var(--primary-color) !important;
 }
 
 .mseb-pill-group label:has(input:checked),
 .mseb-pill-group label.selected {
     background: var(--primary-color) !important;
     border-color: var(--primary-color) !important;
-    color: #ffffff !important;
+    color: var(--text-on-primary) !important;
 }
 
 .lang-item-scroll {
@@ -503,7 +669,7 @@ a.mseb-compact-btn:hover {
     padding-right: 0.35rem !important;
     scrollbar-gutter: stable;
     scrollbar-width: thin;
-    scrollbar-color: #cbd5e1 transparent;
+    scrollbar-color: var(--border-strong) transparent;
 }
 
 .lang-item-scroll::-webkit-scrollbar {
@@ -511,7 +677,7 @@ a.mseb-compact-btn:hover {
 }
 
 .lang-item-scroll::-webkit-scrollbar-thumb {
-    background: #cbd5e1;
+    background: var(--border-strong);
     border-radius: 999px;
 }
 
@@ -531,14 +697,26 @@ a.mseb-compact-btn:hover {
 /* ==========================================================================
    MAEB-Style Hero Summary Card & 4-KPI Counters
    ========================================================================== */
+/* Stack the KPIs under the title when the main column (not the viewport) is
+   narrow, e.g. when the Details pane opens on a laptop-width window. */
+.mseb-hero-wrap {
+    container-type: inline-size;
+}
+
+@container (max-width: 820px) {
+    .mseb-hero-card {
+        grid-template-columns: 1fr;
+    }
+}
+
 .mseb-hero-card {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 1rem;
     align-items: center;
-    background: #ffffff;
+    background: var(--bg-card);
     border: 1px solid var(--border-color);
-    border-left: 5px solid #2563eb;
+    border-left: 5px solid var(--primary-color);
     border-radius: 0.75rem;
     padding: 0.9rem 1.15rem;
     margin-bottom: 0.75rem;
@@ -570,7 +748,7 @@ a.mseb-compact-btn:hover {
     border: 1px solid var(--border-color);
     font-size: 0.73rem;
     font-weight: 700;
-    color: #334155;
+    color: var(--text-body);
     font-family: var(--font-mono);
 }
 
@@ -587,7 +765,7 @@ a.mseb-compact-btn:hover {
 }
 
 .mseb-kpi {
-    background: #f8fafc;
+    background: var(--bg-subtle);
     border: 1px solid var(--border-color);
     border-radius: 0.55rem;
     padding: 0.45rem 0.6rem;
@@ -629,12 +807,12 @@ a.mseb-compact-btn:hover {
 }
 
 .tab-buttons button.selected {
-    color: var(--primary-color) !important;
+    color: var(--link-color) !important;
     border-bottom: 2.5px solid var(--primary-color) !important;
 }
 
 .filter-panel {
-    background: #ffffff;
+    background: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: 0.65rem;
     padding: 0.75rem 0.95rem;
@@ -647,6 +825,17 @@ a.mseb-compact-btn:hover {
 .filter-panel > div {
     min-width: min(240px, 100%) !important;
     max-width: 100% !important;
+}
+
+.filter-panel.mseb-csv-only-panel {
+    background: transparent !important;
+    border: none !important;
+    padding: 0 !important;
+    margin-bottom: 0.4rem !important;
+}
+
+.mseb-csv-only-panel .column-selector-header {
+    justify-content: flex-end !important;
 }
 
 .mseb-search-download-row {
@@ -692,16 +881,16 @@ a.mseb-compact-btn:hover {
     flex-direction: row !important;
     flex-wrap: nowrap !important;
     align-items: center !important;
-    justify-content: space-between !important;
+    justify-content: flex-start !important;
     margin-bottom: 0.25rem !important;
-    gap: 0.5rem !important;
+    gap: 0.65rem !important;
     width: 100% !important;
 }
 
 .column-selector-header > div:first-child {
-    flex: 1 1 0% !important;
+    flex: 0 0 auto !important;
     width: auto !important;
-    min-width: 0 !important;
+    min-width: max-content !important;
     padding: 0 !important;
 }
 
@@ -712,32 +901,41 @@ a.mseb-compact-btn:hover {
     padding: 0 !important;
 }
 
+/* Download CSV sits at the far right of the column/subset selector header. */
+.column-selector-header > .mseb-csv-btn,
+.column-selector-header > div:has(> .mseb-csv-btn) {
+    margin-left: auto !important;
+    flex: 0 0 auto !important;
+    width: auto !important;
+}
+
 .selector-label {
     margin: 0 !important;
     font-size: 0.84rem !important;
     font-weight: 600 !important;
-    color: #334155 !important;
+    color: var(--text-body) !important;
 }
 
 .toggle-all-btn button,
 button.toggle-all-btn {
-    padding: 0.22rem 0.68rem !important;
+    padding: 0.25rem 0.62rem !important;
     font-size: 0.76rem !important;
     font-weight: 600 !important;
-    border-radius: 0.375rem !important;
-    background-color: #ffffff !important;
+    border-radius: 0.42rem !important;
+    background-color: var(--bg-card) !important;
     border: 1px solid var(--border-strong) !important;
-    color: #334155 !important;
+    color: var(--text-body) !important;
     cursor: pointer !important;
     width: auto !important;
-    min-width: 94px !important;
-    min-height: 28px !important;
+    min-width: 56px !important;
+    min-height: 30px !important;
+    white-space: nowrap !important;
     box-shadow: none !important;
 }
 
 .toggle-all-btn button:hover {
     background-color: var(--bg-muted) !important;
-    border-color: #94a3b8 !important;
+    border-color: var(--border-faint) !important;
     color: var(--text-main) !important;
 }
 
@@ -760,32 +958,142 @@ button.toggle-all-btn {
 }
 
 .column-selector-group label {
-    background: #ffffff;
+    background: var(--bg-card);
     border: 1px solid var(--border-strong);
     border-radius: 0.375rem;
     padding: 0.2rem 0.52rem;
     font-size: 0.8rem;
     cursor: pointer;
-    color: #334155;
+    color: var(--text-body);
 }
 
 .column-selector-group label:has(input:checked),
 .column-selector-group label.selected {
     background-color: var(--primary-color) !important;
-    color: #ffffff !important;
+    color: var(--text-on-primary) !important;
     border-color: var(--primary-color) !important;
+}
+
+/* Partial / Indeterminate ("slash" + mid-color) and cross-filter 0-match states.
+   Placed after both pill and column-selector checked rules so cascade wins. */
+.mseb-pill-group label.selected.mseb-pill-partial,
+.mseb-pill-group label:has(input:checked).mseb-pill-partial,
+.column-selector-group label.selected.mseb-pill-partial,
+.column-selector-group label:has(input:checked).mseb-pill-partial {
+    background: repeating-linear-gradient(
+        -45deg,
+        var(--primary-soft-strong) 0px,
+        var(--primary-soft-strong) 5px,
+        var(--primary-border) 5px,
+        var(--primary-border) 10px
+    ) !important;
+    border: 1.5px solid var(--primary-color) !important;
+    color: var(--primary-text-strong) !important;
+}
+
+.mseb-pill-group label.mseb-pill-partial input[type="checkbox"]:indeterminate,
+.column-selector-group label.mseb-pill-partial input[type="checkbox"]:indeterminate {
+    background-color: var(--primary-color) !important;
+    border-color: var(--primary-color) !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath stroke='white' stroke-width='2.4' stroke-linecap='round' d='M3.5 8h9'/%3E%3C/svg%3E") !important;
+    background-position: center !important;
+    background-repeat: no-repeat !important;
+    background-size: 100% 100% !important;
+}
+
+.mseb-pill-group label.selected.mseb-pill-unavailable,
+.mseb-pill-group label:has(input:checked).mseb-pill-unavailable,
+.column-selector-group label.selected.mseb-pill-unavailable,
+.column-selector-group label:has(input:checked).mseb-pill-unavailable {
+    background: var(--bg-muted) !important;
+    border: 1px dashed var(--border-strong) !important;
+    color: var(--text-faint) !important;
 }
 
 /* ==========================================================================
    Leaderboard Table Styling (Gradio 5 Safe — Zero Width Runaway)
    ========================================================================== */
 .leaderboard-table {
+    width: 100% !important;
+    max-width: 100% !important;
     border-radius: 0.65rem;
     border: 1px solid var(--border-color);
-    background: #ffffff;
+    background: var(--bg-card);
     overflow: hidden;
     box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
     margin-top: 0.5rem;
+}
+
+.leaderboard-table > div:not(.cell-menu):not(.filter-menu),
+.leaderboard-table .wrap,
+.leaderboard-table .table-wrap {
+    width: 100% !important;
+    max-width: 100% !important;
+}
+
+.leaderboard-table .cell-menu {
+    width: auto !important;
+    min-width: 168px !important;
+    max-width: 240px !important;
+    z-index: 1200 !important;
+    background: var(--bg-card) !important;
+    border: 1px solid var(--border-strong) !important;
+    border-radius: 0.5rem !important;
+    padding: 0.3rem !important;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14) !important;
+}
+
+.leaderboard-table .cell-menu button {
+    width: 100% !important;
+    padding: 0.36rem 0.55rem !important;
+    color: var(--text-strong) !important;
+    font-size: 0.82rem !important;
+    font-weight: 500 !important;
+    white-space: nowrap !important;
+}
+
+.leaderboard-table .cell-menu button:hover {
+    background-color: var(--primary-soft) !important;
+    color: var(--link-color) !important;
+}
+
+.leaderboard-table .filter-menu {
+    width: auto !important;
+    max-width: 380px !important;
+    z-index: 1201 !important;
+}
+
+/* Shrink Gradio's default row/column selection handles on selected cells */
+.leaderboard-table .selection-button {
+    width: 7px !important;
+    height: 11px !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    opacity: 0.7 !important;
+    border-radius: 2px !important;
+}
+
+.leaderboard-table .selection-button:hover {
+    opacity: 1 !important;
+}
+
+.leaderboard-table .selection-button-column {
+    top: -8px !important;
+}
+
+.leaderboard-table .selection-button-column.move-down {
+    top: auto !important;
+    bottom: -8px !important;
+}
+
+.leaderboard-table .selection-button-row {
+    left: -7px !important;
+}
+
+.leaderboard-table .selection-button-row.move-right {
+    left: auto !important;
+    right: -7px !important;
 }
 
 .leaderboard-table .table-wrap {
@@ -799,6 +1107,14 @@ button.toggle-all-btn {
     font-size: 0.88rem;
 }
 
+/* Fill the vertical room below the sticky top bar instead of a fixed cap,
+   so a short table never scrolls internally while space is left below. */
+.leaderboard-table svelte-virtual-table-viewport table {
+    max-height: max(
+        420px, calc(100vh - var(--mseb-sticky-top, 4.5rem) - 1.5rem)
+    ) !important;
+}
+
 .leaderboard-table table[aria-hidden="true"] {
     width: max-content !important;
 }
@@ -810,8 +1126,8 @@ button.toggle-all-btn {
 }
 
 .leaderboard-table th {
-    background-color: #f8fafc !important;
-    color: #334155 !important;
+    background-color: var(--bg-subtle) !important;
+    color: var(--text-body) !important;
     font-size: 0.81rem !important;
     font-weight: 700 !important;
     padding: 0.38rem 0.32rem !important;
@@ -840,9 +1156,11 @@ button.toggle-all-btn {
 }
 
 .leaderboard-table td {
+    background-color: var(--bg-card);
+    color: var(--text-body);
     padding: 0.38rem 0.5rem !important;
     box-sizing: border-box !important;
-    border-bottom: 1px solid #f1f5f9 !important;
+    border-bottom: 1px solid var(--border-soft) !important;
     text-align: center !important;
     vertical-align: middle !important;
     white-space: normal !important;
@@ -866,11 +1184,19 @@ button.toggle-all-btn {
 }
 
 .leaderboard-table tr:hover td {
-    background-color: #f8fafc !important;
+    background-color: var(--bg-subtle) !important;
+}
+
+.leaderboard-table td {
+    cursor: pointer !important;
+}
+
+.leaderboard-table td:hover {
+    background-color: var(--primary-soft) !important;
 }
 
 .leaderboard-table td a {
-    color: #1d4ed8 !important;
+    color: var(--link-color) !important;
     font-weight: 600 !important;
     text-decoration: none !important;
 }
@@ -901,8 +1227,8 @@ button.toggle-all-btn {
 }
 
 .task-info-banner {
-    background: linear-gradient(135deg, #eff6ff 0%, #f0fdfa 100%);
-    border: 1px solid #bae6fd;
+    background: var(--banner-gradient);
+    border: 1px solid var(--info-border);
     border-radius: 0.5rem;
     padding: 0.72rem 1rem;
     margin-bottom: 0.75rem;
@@ -911,30 +1237,30 @@ button.toggle-all-btn {
 .task-info-title {
     font-weight: 700;
     font-size: 1rem;
-    color: #0369a1;
+    color: var(--info-text);
     margin-bottom: 0.2rem;
 }
 
 .task-info-desc {
     font-size: 0.86rem;
-    color: #334155;
+    color: var(--text-body);
 }
 
 .inactive-task-banner,
 .empty-filter-banner {
-    background: #fffbeb;
-    border: 1px solid #fde68a;
+    background: var(--warn-soft);
+    border: 1px solid var(--warn-border);
     border-radius: 0.5rem;
     padding: 0.75rem 1rem;
     margin: 0.5rem 0;
-    color: #92400e;
+    color: var(--warn-text);
     font-size: 0.88rem;
 }
 
 #citation-textbox textarea {
     font-family: var(--font-mono) !important;
     font-size: 0.84rem !important;
-    background: #f8fafc !important;
+    background: var(--bg-subtle) !important;
 }
 
 .markdown-text h1 {
@@ -942,7 +1268,7 @@ button.toggle-all-btn {
     font-weight: 700;
     margin-top: 1rem;
     margin-bottom: 0.65rem;
-    color: #0f172a;
+    color: var(--text-main);
 }
 
 .markdown-text h2 {
@@ -950,8 +1276,8 @@ button.toggle-all-btn {
     font-weight: 700;
     margin-top: 1.15rem;
     margin-bottom: 0.45rem;
-    color: #1e293b;
-    border-bottom: 1px solid #e2e8f0;
+    color: var(--text-strong);
+    border-bottom: 1px solid var(--border-color);
     padding-bottom: 0.3rem;
 }
 
@@ -960,20 +1286,509 @@ button.toggle-all-btn {
     font-weight: 600;
     margin-top: 0.85rem;
     margin-bottom: 0.35rem;
-    color: #334155;
+    color: var(--text-body);
 }
 
 .markdown-text p, .markdown-text li {
     font-size: 0.92rem;
     line-height: 1.6;
-    color: #374151;
+    color: var(--text-body);
+}
+
+/* ==========================================================================
+   Rightmost Detailed Result Inspector Pane (Atlas-Inspired)
+   ========================================================================== */
+.mseb-detail-pane {
+    display: flex !important;
+    flex-direction: column !important;
+    flex-wrap: nowrap !important;
+    align-self: flex-start !important;
+    /* Width is user-adjustable (drag the left edge); see head JS. */
+    flex: 0 0 var(--mseb-detail-w, 390px) !important;
+    width: var(--mseb-detail-w, 390px) !important;
+    max-width: var(--mseb-detail-w, 390px) !important;
+    min-width: 0 !important;
+    position: sticky !important;
+    top: var(--mseb-sticky-top, 4.5rem) !important;
+    max-height: calc(100vh - var(--mseb-sticky-top, 4.5rem) - 4.5rem) !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    background: var(--bg-card) !important;
+    border: 1px solid var(--border-color) !important;
+    border-radius: 0.75rem !important;
+    padding: 0.7rem 0.85rem 0.9rem 0.85rem !important;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08) !important;
+    box-sizing: border-box !important;
+    gap: 0.5rem !important;
+}
+
+.mseb-detail-pane > div {
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    height: auto !important;
+}
+
+/* Keep the title and close button visible while the pane body scrolls. */
+.mseb-dp-topbar {
+    position: sticky !important;
+    top: -0.7rem !important;
+    z-index: 5 !important;
+    background: var(--bg-card) !important;
+    margin-top: -0.7rem !important;
+    padding-top: 0.7rem !important;
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    width: 100% !important;
+    border-bottom: 1px solid var(--border-color) !important;
+    padding-bottom: 0.45rem !important;
+    margin-bottom: 0.3rem !important;
+    gap: 0.5rem !important;
+}
+
+.mseb-dp-topbar > div {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: fit-content !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+.mseb-dp-topbar-title {
+    font-size: 0.82rem;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+.mseb-dp-close-btn button,
+button.mseb-dp-close-btn {
+    min-width: 28px !important;
+    width: 28px !important;
+    height: 28px !important;
+    padding: 0 !important;
+    border-radius: 0.4rem !important;
+    border: 1px solid var(--border-strong) !important;
+    background: var(--bg-card) !important;
+    color: var(--text-body) !important;
+    font-size: 0.86rem !important;
+    font-weight: 700 !important;
+    line-height: 1 !important;
+    cursor: pointer !important;
+    box-shadow: none !important;
+}
+
+.mseb-dp-close-btn button:hover,
+button.mseb-dp-close-btn:hover {
+    background: var(--bg-muted) !important;
+    color: var(--text-main) !important;
+}
+
+.mseb-dp-root {
+    font-size: 0.82rem;
+    color: var(--text-main);
+    line-height: 1.45;
+}
+
+.mseb-dp-head {
+    padding-bottom: 0.55rem;
+    border-bottom: 1px solid var(--border-color);
+    margin-bottom: 0.65rem;
+}
+
+.mseb-dp-kind {
+    display: inline-block;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--link-color);
+    background: var(--primary-soft);
+    border: 1px solid var(--primary-border);
+    border-radius: 999px;
+    padding: 0.08rem 0.48rem;
+    margin-bottom: 0.32rem;
+}
+
+.mseb-dp-title {
+    font-size: 0.96rem;
+    font-weight: 800;
+    color: var(--text-main);
+    word-break: break-word;
+}
+
+.mseb-dp-sub {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    margin-top: 0.12rem;
+    word-break: break-word;
+}
+
+.mseb-dp-section {
+    padding: 0.55rem 0;
+    border-bottom: 1px solid var(--border-soft);
+}
+
+.mseb-dp-section:last-child {
+    border-bottom: none;
+}
+
+.mseb-dp-section-title {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text-body);
+    margin-bottom: 0.45rem;
+}
+
+.mseb-dp-kv-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 0.42rem;
+}
+
+.mseb-dp-kv-row {
+    display: grid;
+    grid-template-columns: 108px minmax(0, 1fr);
+    gap: 0.5rem;
+    align-items: start;
+}
+
+.mseb-dp-k {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    font-weight: 600;
+}
+
+.mseb-dp-v {
+    font-size: 0.78rem;
+    color: var(--text-main);
+    word-break: break-word;
+}
+
+.mseb-dp-big-val {
+    font-family: var(--font-mono);
+    font-size: 1.05rem;
+    font-weight: 800;
+    color: var(--text-main);
+}
+
+.mseb-dp-badge-op {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 0.71rem;
+    font-weight: 700;
+    background: var(--bg-muted);
+    border: 1px solid var(--border-strong);
+    color: var(--text-body);
+    border-radius: 0.35rem;
+    padding: 0.08rem 0.42rem;
+}
+
+.mseb-dp-badge-avail {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 700;
+    background: var(--ok-soft);
+    border: 1px solid var(--ok-border);
+    color: var(--ok-text);
+    border-radius: 999px;
+    padding: 0.05rem 0.45rem;
+}
+
+.mseb-dp-badge-public {
+    display: inline-block;
+    font-size: 0.7rem;
+    font-weight: 700;
+    background: var(--primary-soft);
+    color: var(--link-color);
+    border: 1px solid var(--primary-border);
+    border-radius: 999px;
+    padding: 0.05rem 0.45rem;
+}
+
+.mseb-dp-badge-internal {
+    display: inline-block;
+    font-size: 0.7rem;
+    font-weight: 700;
+    background: var(--warn-soft);
+    color: var(--warn-text);
+    border: 1px solid var(--warn-border);
+    border-radius: 999px;
+    padding: 0.05rem 0.45rem;
+}
+
+.mseb-dp-formula-box {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: 0.45rem;
+    padding: 0.42rem 0.55rem;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+}
+
+.mseb-dp-formula-op {
+    font-weight: 700;
+    color: var(--text-body);
+}
+
+.mseb-dp-formula-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    padding: 0.22rem 0 0.22rem 0.65rem;
+}
+
+.mseb-dp-formula-chip {
+    display: inline-block;
+    background: var(--primary-soft-strong);
+    color: var(--primary-text-strong);
+    border-radius: 0.3rem;
+    padding: 0.08rem 0.38rem;
+    font-size: 0.71rem;
+    font-weight: 600;
+}
+
+.mseb-dp-formula-more {
+    background: var(--bg-muted-strong);
+    color: var(--text-muted);
+}
+
+.mseb-dp-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    margin-top: 0.15rem;
+}
+
+.mseb-dp-link-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.48rem;
+    border-radius: 0.38rem;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-card);
+    color: var(--link-color) !important;
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-decoration: none !important;
+    white-space: nowrap;
+}
+
+.mseb-dp-link-pill:hover {
+    background: var(--primary-soft);
+    border-color: var(--primary-border-strong);
+}
+
+.mseb-dp-inline-link {
+    color: var(--link-color) !important;
+    text-decoration: underline !important;
+    word-break: break-all;
+}
+
+.mseb-dp-inputs {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.mseb-dp-input-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.5rem;
+    padding: 0.45rem 0.55rem;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: 0.45rem;
+}
+
+.mseb-dp-input-name {
+    font-weight: 700;
+    font-size: 0.78rem;
+    color: var(--text-main);
+    word-break: break-word;
+}
+
+.mseb-dp-input-kind {
+    font-size: 0.69rem;
+    color: var(--text-subtle);
+    word-break: break-word;
+}
+
+.mseb-dp-input-right {
+    text-align: right;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.22rem;
+}
+
+.mseb-dp-input-metric {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.mseb-dp-score-pill {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    font-weight: 700;
+    background: var(--primary-soft-strong);
+    color: var(--primary-text-strong);
+    border-radius: 0.3rem;
+    padding: 0.05rem 0.4rem;
+}
+
+.mseb-dp-score-pill-sm {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 0.71rem;
+    font-weight: 700;
+    background: var(--info-soft);
+    color: var(--info-text);
+    border-radius: 0.28rem;
+    padding: 0.03rem 0.32rem;
+}
+
+.mseb-dp-score-missing {
+    background: var(--bg-muted) !important;
+    color: var(--text-subtle) !important;
+}
+
+.mseb-dp-calc-line {
+    font-family: var(--font-mono);
+    font-size: 0.71rem;
+    color: var(--text-body);
+    white-space: nowrap;
+}
+
+.mseb-dp-nested {
+    margin-top: 0.2rem;
+    width: 100%;
+    text-align: left;
+}
+
+.mseb-dp-nested summary {
+    cursor: pointer;
+    font-size: 0.73rem;
+    font-weight: 600;
+    color: var(--text-body);
+    user-select: none;
+}
+
+.mseb-dp-sub-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+    margin-top: 0.3rem;
+    padding-left: 0.35rem;
+    border-left: 2px solid var(--border-strong);
+}
+
+.mseb-dp-sub-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    font-size: 0.72rem;
+}
+
+.mseb-dp-sub-name {
+    color: var(--text-body);
+    word-break: break-word;
+}
+
+.mseb-dp-sub-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex-shrink: 0;
+}
+
+.mseb-dp-metrics-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.76rem;
+    border: 1px solid var(--border-color);
+    border-radius: 0.45rem;
+    overflow: hidden;
+}
+
+.mseb-dp-metrics-table td {
+    padding: 0.32rem 0.48rem;
+    border-bottom: 1px solid var(--border-soft);
+    vertical-align: top;
+}
+
+.mseb-dp-metric-primary {
+    background: var(--primary-soft-strong) !important;
+}
+
+.mseb-dp-metric-primary .mseb-dp-metric-desc {
+    color: var(--text-body);
+}
+
+.mseb-dp-metric-val {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.mseb-dp-metric-desc {
+    font-size: 0.69rem;
+    color: var(--text-muted);
+    margin-top: 0.1rem;
+}
+
+.mseb-dp-json-details summary {
+    cursor: pointer;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text-body);
+    margin-bottom: 0.35rem;
+}
+
+.mseb-dp-json-pre {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: 0.45rem;
+    padding: 0.55rem 0.65rem;
+    font-family: var(--font-mono);
+    font-size: 0.71rem;
+    line-height: 1.45;
+    max-height: 360px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin: 0;
+}
+
+.mseb-dp-empty {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    padding: 0.45rem 0;
 }
 
 @media (max-width: 1080px) {
-    .mseb-hero-card {
-        grid-template-columns: 1fr;
+    .gradio-container {
+        padding: 0.35rem 1rem !important;
     }
-    .mseb-filters-sidebar {
+    .mseb-filters-sidebar,
+    .mseb-detail-pane {
         position: static !important;
         max-height: none !important;
         overflow-x: visible !important;
@@ -981,6 +1796,7 @@ button.toggle-all-btn {
         flex: 1 1 100% !important;
         width: 100% !important;
         max-width: 100% !important;
+        min-width: 0 !important;
     }
 }
 """

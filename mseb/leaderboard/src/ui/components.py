@@ -16,11 +16,14 @@
 
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 import gradio as gr
 import pandas as pd
+from src.config import MetricDirection
 from src.config import TaskSpec
+from src.utils.formatting import build_table_value
+from src.utils.formatting import table_datatypes
 
 GITHUB_URL = "https://github.com/google-research/mseb"
 PAPER_URL = (
@@ -90,8 +93,7 @@ def render_hero_card_html(
     *,
     section_title: str = "MSEB Benchmarks",
     section_desc: str = (
-        "Speech, audio, and multimodal evaluation across 7 task families and"
-        " multilingual datasets."
+        "Speech, audio, and multimodal evaluation across multilingual datasets."
     ),
 ) -> str:
   """Renders a compact MAEB-inspired benchmark summary banner with live KPIs."""
@@ -116,6 +118,7 @@ def render_hero_card_html(
     )
 
   return f"""
+    <div class="mseb-hero-wrap">
     <section class="mseb-hero-card" aria-label="MSEB Summary">
         <div>
             <div class="mseb-hero-title-row">
@@ -131,6 +134,7 @@ def render_hero_card_html(
             {_kpi(a_mod, t_mod, "Models")}
         </div>
     </section>
+    </div>
     """
 
 
@@ -155,11 +159,29 @@ def create_search_bar(
   )
 
 
+def extract_choice_values(choices: Sequence[Any]) -> List[Any]:
+  """Returns underlying option values from plain or (label, value) choices."""
+  return [c[1] if isinstance(c, (tuple, list)) else c for c in choices]
+
+
+def resolve_selection_toggle_label(
+    selected: Optional[Sequence[Any]],
+    choices: Sequence[Any],
+) -> str:
+  """Returns 'Clear' when every option is selected, otherwise 'All'."""
+  values = extract_choice_values(choices)
+  if not values:
+    return "All"
+  selected_set = set(selected or [])
+  return "Clear" if selected_set.issuperset(values) else "All"
+
+
 def create_column_selector(
     choices: list[str],
     default_selected: list[str],
     label: str = "Select Columns to Display:",
     show_label: bool = True,
+    elem_id: Optional[str] = None,
 ) -> gr.CheckboxGroup:
   """Creates an interactive checkbox group for toggling visible columns."""
   return gr.CheckboxGroup(
@@ -167,15 +189,19 @@ def create_column_selector(
       value=default_selected,
       label=label,
       show_label=show_label,
+      elem_id=elem_id,
       elem_classes=["column-selector-group"],
       interactive=True,
   )
 
 
-def resolve_table_column_widths(df: pd.DataFrame) -> Optional[list[str]]:
+def resolve_table_column_widths(
+    df: pd.DataFrame, header_labels: Optional[Dict[str, str]] = None
+) -> Optional[list[str]]:
   """Returns readable explicit column widths so headers do not truncate."""
   if df is None or df.empty or not list(df.columns):
     return None
+  labels = header_labels or {}
   known_widths = {
       "Rank": "52px",
       "Model": "188px",
@@ -199,6 +225,7 @@ def resolve_table_column_widths(df: pd.DataFrame) -> Optional[list[str]]:
       "Evaluated Categories": "200px",
       "Dataset": "225px",
       "Category": "155px",
+      "Visibility": "96px",
       "Domain(s)": "175px",
       "Type": "110px",
       "Language(s)": "124px",
@@ -206,20 +233,100 @@ def resolve_table_column_widths(df: pd.DataFrame) -> Optional[list[str]]:
       "Primary Metric": "128px",
       "Models Evaluated": "136px",
   }
-  return [known_widths.get(str(c), "130px") for c in df.columns]
+
+  def _width(col: Any) -> str:
+    known_px = int(known_widths.get(str(col), "130px")[:-2])
+    label = labels.get(col)
+    if label is None:
+      return f"{known_px}px"
+    # Fit the arrow-suffixed header: ~8.2px/char in the 0.81rem bold font plus
+    # padding and the column's ⋮ menu button.
+    fit_px = min(int(len(label) * 8.2) + 44, _MAX_LABEL_WIDTH_PX)
+    return f"{max(known_px, fit_px)}px"
+
+  # Gradio applies column_widths only to the first 50 columns and, when a
+  # width is given, skips measuring the rest, leaving them 0px wide (one
+  # character per line, i.e. very tall rows). Let Gradio size those itself.
+  return [_width(c) for c in df.columns[:_GRADIO_MAX_SIZED_COLUMNS]]
+
+
+_MAX_LABEL_WIDTH_PX = 280
+_GRADIO_MAX_SIZED_COLUMNS = 50
+
+
+def table_payload(
+    display_df: pd.DataFrame, header_labels: Optional[Dict[str, str]] = None
+) -> Dict[str, Any]:
+  """Returns gr.DataFrame / gr.update kwargs for a numeric display frame.
+
+  Args:
+    display_df: Frame from ``format_dataframe_for_display(numeric_scores=True)``
+      (or any frame with numeric score columns).
+    header_labels: Optional internal column name -> header label mapping.
+
+  Returns:
+    Dict with ``value`` (Styler with formatted display text), ``datatype``
+    (numeric columns sort numerically), and ``column_widths``.
+  """
+  return {
+      "value": build_table_value(display_df, header_labels),
+      "datatype": table_datatypes(display_df),
+      "column_widths": resolve_table_column_widths(display_df, header_labels),
+  }
+
+
+def build_display_meta(
+    source_df: Optional[pd.DataFrame],
+    display_df: pd.DataFrame,
+    average_col: str,
+) -> Dict[str, Any]:
+  """Builds row/column metadata used to resolve table clicks into details.
+
+  Args:
+    source_df: Pre-formatting DataFrame (row order matches ``display_df``)
+      carrying ``entry_id`` and the numeric ``average_col``.
+    display_df: Formatted DataFrame shown in the Gradio table.
+    average_col: Name of the dynamically recomputed average column.
+
+  Returns:
+    Dict with ``entry_ids`` (row order), ``columns`` (display order), and
+    ``avg_by_entry_id`` (the average value currently shown per row).
+  """
+  if (
+      source_df is None
+      or source_df.empty
+      or "entry_id" not in source_df.columns
+  ):
+    return {
+        "entry_ids": [],
+        "columns": list(display_df.columns),
+        "avg_by_entry_id": {},
+    }
+  entry_ids = list(source_df["entry_id"].astype(str))
+  avg_by_entry_id = (
+      dict(zip(entry_ids, source_df[average_col]))
+      if average_col in source_df.columns
+      else {}
+  )
+  return {
+      "entry_ids": entry_ids,
+      "columns": list(display_df.columns),
+      "avg_by_entry_id": avg_by_entry_id,
+  }
 
 
 def create_leaderboard_table(
     df: pd.DataFrame,
+    header_labels: Optional[Dict[str, str]] = None,
 ) -> gr.DataFrame:
   """Creates a Gradio DataFrame configured for tabular leaderboard presentation."""
   return gr.DataFrame(
-      value=df,
+      **table_payload(df, header_labels),
       interactive=False,
-      datatype="markdown",
-      column_widths=resolve_table_column_widths(df),
       elem_classes=["leaderboard-table"],
-      max_height=720,
+      # High cap so Gradio buffers enough rows; CSS bounds the visible height
+      # to the viewport (see .leaderboard-table in styles.py).
+      max_height=2400,
       wrap=True,
   )
 
@@ -239,12 +346,14 @@ def render_task_header_html(
     dataset_count: int = 0,
 ) -> str:
   """Returns HTML string for a category task banner with dynamic count."""
-  symbol = task_spec.metric_direction.symbol
-  direction_desc = (
-      "Higher is better"
-      if task_spec.metric_direction.name == "HIGHER_IS_BETTER"
-      else "Lower is better"
-  )
+  metric = task_spec.primary_metric
+  if task_spec.metric_direction == MetricDirection.LOWER_IS_BETTER:
+    direction_desc = (
+        f"↓ lower {metric} is better; Task Average = 100 - {metric}, ↑ higher"
+        " is better"
+    )
+  else:
+    direction_desc = "↑ Higher is better"
   unit_desc = (
       "Percentage [0–100%]"
       if task_spec.default_unit == "percentage"
@@ -252,7 +361,7 @@ def render_task_header_html(
   )
   return f"""
     <div class="task-info-banner">
-        <div class="task-info-title">{task_spec.display_name} ({symbol} {direction_desc})</div>
+        <div class="task-info-title">{task_spec.display_name} ({direction_desc})</div>
         <div class="task-info-desc">
             {task_spec.description} &bull;
             <strong>Primary Metric:</strong> <code>{task_spec.primary_metric}</code> ({unit_desc}) &bull;

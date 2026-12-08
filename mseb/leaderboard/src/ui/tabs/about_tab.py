@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+from typing import Dict, Optional
+
 import gradio as gr
 
 CITATION_BUTTON_TEXT = r"""
@@ -30,7 +32,7 @@ CITATION_BUTTON_TEXT = r"""
 ABOUT_MARKDOWN = """
 ## About Massive Sound Embedding Benchmark (MSEB)
 
-The **Massive Sound Embedding Benchmark (MSEB)** evaluates speech, audio, and multimodal foundation models across 7 task families, 330+ evaluation datasets, and dozens of languages and acoustic domains.
+The **Massive Sound Embedding Benchmark (MSEB)** evaluates speech, audio, and multimodal foundation models across __MSEB_SCOPE__.
 
 **Resources:** [NeurIPS 2025 Paper ↗](https://proceedings.neurips.cc/paper_files/paper/2025/file/2c878aec1c052a835511c262033ad348-Paper-Datasets_and_Benchmarks_Track.pdf) &bull; [NeurIPS Poster ↗](https://neurips.cc/virtual/2025/loc/san-diego/poster/121597) &bull; [GitHub Repository ↗](https://github.com/google-research/mseb) &bull; [Documentation ↗](https://github.com/google-research/mseb/tree/main/docs)
 
@@ -38,37 +40,37 @@ The **Massive Sound Embedding Benchmark (MSEB)** evaluates speech, audio, and mu
 
 ## MSEB Tasks
 
-### 1. 🏷️ Classification (⬆️ Higher is better)
+### 1. 🏷️ Classification (↑ Higher is better)
 - **Objective:** Categorize spoken utterances or acoustic event recordings into target discrete classes (single-label multi-class or multi-label).
 - **Primary Metric:** `Accuracy` (for multi-class) / `mAP` (Mean Average Precision for multi-label).
 - **Datasets:** SVQ Multilingual Speaker Gender Classification (26 locales), Speech-MASSIVE Intent & Gender Classification (24 datasets across 12 languages), and Bioacoustic / Sound Event Classification (BirdSet HSN/NBP/POW, FSD50K).
 
-### 2. 👥 Clustering (⬆️ Higher is better)
+### 2. 👥 Clustering (↑ Higher is better)
 - **Objective:** Unsupervised grouping of acoustic embedding representations to discover latent speaker identities or acoustic clusters using MiniBatch K-Means.
 - **Primary Metric:** `V-Measure` (harmonic mean of Homogeneity and Completeness).
 - **Datasets:** SVQ Multilingual Speaker Clustering (26 locales) and Bioacoustic / Sound Event Clustering (BirdSet, FSD50K).
 
-### 3. 🧠 Reasoning (⬆️ Higher is better)
+### 3. 🧠 Reasoning (↑ Higher is better)
 - **Objective:** Spoken question answering and contextual text span identification given spoken audio inputs.
 - **Primary Metric:** `GmeanF1` (Geometric Mean F1 score balancing answer vs no-answer questions: √(F1_NoAnswer × F1_Answer)).
 - **Datasets:** SVQ In-Language Span Reasoning (17 locales) and SVQ Cross-Language Span Reasoning (10 locales).
 
-### 4. 🔀 Reranking (⬆️ Higher is better)
+### 4. 🔀 Reranking (↑ Higher is better)
 - **Objective:** Re-rank candidate textual hypotheses/transcripts given a spoken audio embedding to place the true transcript at rank 1.
 - **Primary Metric:** `mAP` / `MAP` (Mean Average Precision) and `MRR`.
 - **Datasets:** SVQ Multilingual Query Reranking across 26 languages and dialects.
 
-### 5. 🔍 Retrieval (⬆️ Higher is better)
+### 5. 🔍 Retrieval (↑ Higher is better)
 - **Objective:** Nearest-neighbor embedding search across large document, passage, and speech corpora (e.g. ScaNN indexing).
 - **Primary Metric:** `MRR` (Mean Reciprocal Rank), `Recall@10`, `NDCG@10`.
 - **Datasets:** 112 datasets including Document In-Language & Cross-Language Retrieval, Passage In-Language & Cross-Language Retrieval, Small Index evaluations, and Multimodal Audio-Visual Retrieval (Flickr8k, SpokenCOCO).
 
-### 6. ✂️ Segmentation (⬆️ Higher is better)
+### 6. ✂️ Segmentation (↑ Higher is better) — coming soon, no results yet
 - **Objective:** Detect precise temporal boundaries (start/end timestamps within tolerance τ) and classify salient spoken terms.
 - **Primary Metric:** `TimestampsAndEmbeddingsAccuracy` (Overall Accuracy requiring both timestamp alignment and correct label identification).
 - **Datasets:** SVQ Multilingual Salient Term Segmentation across 26 languages.
 
-### 7. ✍️ Transcription (⬇️ Lower is better)
+### 7. ✍️ Transcription (↓ Lower WER is better; Task Average = 100 - WER ↑)
 - **Objective:** Automatic speech recognition (ASR) converting spoken audio into verbatim text.
 - **Primary Metric:** `WER` (Word Error Rate: (S + D + I) / N).
 - **Datasets:** SVQ Speech Transcription across 26 languages and dialects, Artificial Analysis Earnings22 & VoxPopuli, LibriSpeech, and FLEURS.
@@ -79,11 +81,11 @@ The **Massive Sound Embedding Benchmark (MSEB)** evaluates speech, audio, and mu
 
 1. **Orientation Normalization:**
    - For higher-is-better metrics (Accuracy, VMeasure, GmeanF1, MAP, MRR), scores `[0, 1]` are scaled to percentages `[0, 100]`.
-   - For lower-is-better error metrics (WER, SER), scores are inverted: `max(0, 100 − WER%)`.
+   - For lower-is-better error metrics (WER, SER), scores are inverted and clamped at 0: `max(0, 100 − WER%)` (for Transcription, applied to the task's mean WER).
    - For distance metrics (CED, FAD), scores are mapped smoothly: `100 / (1 + distance)`.
 2. **Task & Overall Averaging:**
-   - For each model and task, the mean of evaluated dataset scores is computed across the active scope.
-   - The **Average ⬆️** score is computed across active tasks in scope (treating unevaluated tasks as `0.0`), and updates dynamically as you toggle Model and Task filters.
+   - For each model and task, the mean is computed over all of the task's active datasets in scope; datasets a model was not evaluated on are imputed as `0.0` (`100%` WER for Transcription), so missing results lower the score rather than being skipped.
+   - The **Average ↑** score is computed across active tasks in scope (treating unevaluated tasks as `0.0`), and updates dynamically as you toggle Model and Task filters.
 
 ---
 
@@ -107,10 +109,30 @@ To submit your model to the MSEB Leaderboard:
 """
 
 
+def render_about_markdown(kpis: Optional[Dict[str, int]] = None) -> str:
+  """Returns ABOUT_MARKDOWN with live scope counts (matching the hero KPIs).
+
+  Args:
+    kpis: ``compute_filtered_views(...)["kpis"]``; generic wording if None.
+
+  Returns:
+    The About/Home markdown.
+  """
+  if kpis:
+    scope = (
+        f"{kpis.get('total_types', 0)} active task families,"
+        f" {kpis.get('total_tasks', 0)} evaluation datasets, and"
+        f" {kpis.get('total_langs', 0)} languages"
+    )
+  else:
+    scope = "multiple task families, evaluation datasets, and languages"
+  return ABOUT_MARKDOWN.replace("__MSEB_SCOPE__", scope)
+
+
 def create_about_tab() -> gr.TabItem:
   """Constructs the About & Documentation tab."""
   with gr.TabItem("About", id="tab-about"):
-    gr.Markdown(ABOUT_MARKDOWN, elem_classes=["markdown-text"])
+    gr.Markdown(render_about_markdown(), elem_classes=["markdown-text"])
 
     with gr.Accordion("BibTeX Citation", open=True):
       gr.Textbox(
