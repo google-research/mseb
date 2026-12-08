@@ -14,8 +14,9 @@
 
 """FSD50K dataset."""
 
+from collections.abc import Callable, Mapping
 import os
-from typing import Any, Callable, Mapping
+from typing import Any
 import urllib.request
 
 from absl import logging
@@ -34,11 +35,28 @@ _PARQUET_BATCH_SIZE = 1024
 # In measurements, 1 GiB blocks were slower, too.
 _PARQUET_BUFFER_SIZE = 256 * 1024 * 1024
 
+# Single source of truth for the FSD50K dataset versions/revisions (referenced
+# by task metadata `types.Dataset.revision`).
+FULL_VERSION = '1.0.0'
+COMMERCIAL_VERSION = '2.0.0'
+
+# Parquet schema metadata marker written onto pre-filtered commercial-only
+# Parquet caches so full and commercial tasks never silently load the wrong
+# dataset.
+COMMERCIAL_ONLY_PARQUET_METADATA_KEY = b'mseb_commercial_only'
+COMMERCIAL_ONLY_PARQUET_METADATA_VALUE = b'true'
+
 DEFAULT_BASE_PATH = None
+DEFAULT_COMMERCIAL_BASE_PATH = None
 
 
 class FSD50KDataset(base.MsebDataset):
   """FSD50K dataset loader that works with the Hugging Face repository."""
+
+  _DEFAULT_BASE_PATH = DEFAULT_BASE_PATH
+  _VERSION = FULL_VERSION
+  _CLIP_LICENSE = 'per-clip Creative Commons licenses'
+  _REQUIRE_COMMERCIAL_MARKER = False
 
   def __init__(
       self,
@@ -64,7 +82,7 @@ class FSD50KDataset(base.MsebDataset):
 
     super().__init__(base_path=base_path, split=split)
     self.base_path = dataset.get_base_path(
-        self.base_path, default_basepath=DEFAULT_BASE_PATH
+        self.base_path, default_basepath=self._DEFAULT_BASE_PATH
     )
     self._clip_dir = 'eval' if split == 'test' else 'dev'
     self.repo_id = repo_id
@@ -74,8 +92,11 @@ class FSD50KDataset(base.MsebDataset):
     self._filter_fn = filter_fn
 
     self._data = self._load_metadata()
-    if filter_fn is not None and self._data.empty:
-      logging.warning('No FSD50K %s examples match filter_fn.', self.split)
+    if self._filter_fn is not None and self._data.empty:
+      logging.warning(
+          'No FSD50K %s examples remain after filtering.',
+          self.split,
+      )
     self._load_vocabulary()
 
   def __len__(self) -> int:
@@ -91,8 +112,8 @@ class FSD50KDataset(base.MsebDataset):
             'Ontology.'
         ),
         homepage='https://huggingface.co/datasets/Fhrozen/FSD50k',
-        version='1.0',
-        license='Creative Commons Attribution-NonCommercial 4.0',
+        version=self._VERSION,
+        license=f'CC BY 4.0 (dataset and annotations); {self._CLIP_LICENSE}',
         mseb_tasks=['classification', 'clustering', 'retrieval'],
         citation="""
 @article{fonseca2022fsd50k,
@@ -141,7 +162,7 @@ class FSD50KDataset(base.MsebDataset):
       )
     else:
       resolved_base_path = dataset.get_base_path(
-          base_path, default_basepath=DEFAULT_BASE_PATH
+          base_path, default_basepath=cls._DEFAULT_BASE_PATH
       )
       vocab_path = os.path.join(resolved_base_path, 'labels', 'vocabulary.csv')  # pyrefly: ignore[no-matching-overload]
       if not epath.Path(vocab_path).exists():
@@ -198,24 +219,18 @@ class FSD50KDataset(base.MsebDataset):
   def _load_metadata(self) -> pd.DataFrame:
     """Loads the dataset metadata, utilizing a parquet cache for speed.
 
-    This method first checks for a pre-processed `.parquet` cache file for
-    the specified split. If the cache is found, it's loaded directly for a
-    fast startup.
-
-    If the cache is not found, it triggers a one-time download of the raw
-    dataset from Hugging Face, processes the data via `_load_csv`, and saves
-    the result to a new `.parquet` file to accelerate all future loads.
-
-    If `filter_fn` is set, only the matching rows are returned. When reading
-    the cache, the other rows are dropped batch by batch, before their audio is
-    converted to pandas, and reading stops after the last matching row.
+    Checks `COMMERCIAL_ONLY_PARQUET_METADATA_KEY` on Parquet caches so that
+    `FSD50KDataset` (full) and `FSD50KCommercialDataset` (commercial-only)
+    refuse to silently load each other's caches.
 
     Returns:
       A pandas DataFrame containing the dataset's metadata.
 
     Raises:
-      FileNotFoundError: If the cache file is missing when using
-        `DEFAULT_BASE_PATH`.
+      FileNotFoundError: If the cache file is missing when using the built-in
+        default base path.
+      ValueError: If a full dataset loads a commercial-only cache, or a
+        commercial dataset loads a cache missing the commercial-only marker.
     """
     cache_path = self._path(f'{self.split}.parquet')
     if epath.Path(cache_path).exists():
@@ -224,9 +239,27 @@ class FSD50KDataset(base.MsebDataset):
       )
       with epath.Path(cache_path).open('rb') as f:
         parquet_file = pq.ParquetFile(f, buffer_size=_PARQUET_BUFFER_SIZE)
+        schema_metadata = parquet_file.schema_arrow.metadata or {}
+        is_commercial_cache = (
+            schema_metadata.get(COMMERCIAL_ONLY_PARQUET_METADATA_KEY)
+            == COMMERCIAL_ONLY_PARQUET_METADATA_VALUE
+        )
+        if not self._REQUIRE_COMMERCIAL_MARKER and is_commercial_cache:
+          raise ValueError(
+              f'FSD50K Parquet cache at {cache_path} contains only '
+              'commercial-licensed clips and cannot be loaded by FSD50KDataset.'
+              ' Point --dataset_basepath to an unfiltered FSD50K directory or'
+              ' use FSD50KCommercialDataset.'
+          )
+        if self._REQUIRE_COMMERCIAL_MARKER and not is_commercial_cache:
+          raise ValueError(
+              f'FSD50K Parquet cache at {cache_path} is not marked as '
+              'commercial-only and cannot be loaded by '
+              'FSD50KCommercialDataset. Point --dataset_basepath to the '
+              'pre-filtered commercial FSD50K directory.'
+          )
         num_matches = None
         if self._filter_fn is not None:
-          # Count the matching rows, to stop reading after the last one.
           fnames = parquet_file.read(columns=['fname'])['fname'].to_pylist()
           num_matches = sum(1 for fname in fnames if self._filter_fn(fname))
         dfs = []
@@ -243,7 +276,21 @@ class FSD50KDataset(base.MsebDataset):
         if not dfs:
           return pd.DataFrame()
         return pd.concat(dfs, ignore_index=True)  # pyrefly: ignore[bad-return]
-    if not self.streaming and self.base_path == DEFAULT_BASE_PATH:
+    if self._REQUIRE_COMMERCIAL_MARKER:
+      if self.streaming:
+        raise ValueError(
+            'FSD50KCommercialDataset does not support streaming=True; point'
+            ' --dataset_basepath to a pre-filtered commercial Parquet cache.'
+        )
+      raise FileNotFoundError(
+          'FSD50KCommercialDataset requires a pre-filtered commercial Parquet'
+          f' cache at {cache_path}.'
+      )
+    if (
+        not self.streaming
+        and self.base_path is not None
+        and self.base_path == self._DEFAULT_BASE_PATH
+    ):
       raise FileNotFoundError(
           f'FSD50K cache file not found at {cache_path} in default base path.'
       )
@@ -258,9 +305,10 @@ class FSD50KDataset(base.MsebDataset):
       logging.info(
           'Saving FSD50K %s split to cache at %s', self.split, cache_path
       )
-      df.to_parquet(cache_path, row_group_size=32)
+      with epath.Path(cache_path).open('wb') as f:
+        df.to_parquet(f, row_group_size=32)
     if self._filter_fn is not None:
-      df = df[df['fname'].apply(self._filter_fn)]
+      df = df[df['fname'].apply(self._filter_fn)].reset_index(drop=True)
     return df
 
   def _load_wav_for_row(self, row):
@@ -291,7 +339,18 @@ class FSD50KDataset(base.MsebDataset):
     return types.Sound(waveform=waveform, context=context)
 
 
+class FSD50KCommercialDataset(FSD50KDataset):
+  """Pre-filtered commercial-licensed FSD50K dataset (`v2.0.0`)."""
+
+  _DEFAULT_BASE_PATH = DEFAULT_COMMERCIAL_BASE_PATH
+  _VERSION = COMMERCIAL_VERSION
+  _CLIP_LICENSE = (
+      'CC0 1.0, CC BY 3.0, and CC BY 4.0 (commercial-use clip subset)'
+  )
+  _REQUIRE_COMMERCIAL_MARKER = True
+
+
 def is_member_of_debug(fname: str | int) -> bool:
   """Returns whether the FSD50K file name is in the debug set."""
-  debug_ids = frozenset(['37199', '175151', '253463', '329838', '1277'])
+  debug_ids = frozenset(['37199', '175151', '329838', '1277'])
   return str(fname) in debug_ids

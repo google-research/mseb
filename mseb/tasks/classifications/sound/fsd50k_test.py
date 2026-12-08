@@ -12,15 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import os
 from unittest import mock
 
 from absl.testing import absltest
 from absl.testing import flagsaver
 from mseb import dataset
+from mseb.datasets import fsd50k as fsd50k_dataset
 from mseb.tasks.classifications.sound import fsd50k
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+from pyarrow import parquet as pq
 from scipy.io import wavfile
 
 
@@ -41,16 +45,43 @@ def _create_testdata(test_case):
       header=False,
   )
 
+  # Include non-commercial clip 253463 to verify it is excluded automatically.
   eval_data = pd.DataFrame({
-      'fname': [1234, 5678, 121314],
-      'labels': ['Bark', 'Meow', 'Bark,Siren'],
-      'split': ['test', 'test', 'test'],
+      'fname': [1234, 253463, 5678, 121314],
+      'labels': ['Bark', 'Siren', 'Meow', 'Bark,Siren'],
+      'split': ['test', 'test', 'test', 'test'],
   })
   eval_data.to_csv(os.path.join(labels_dir, 'eval.csv'), index=False)
 
+  metadata_dir = os.path.join(testdata_dir.full_path, 'metadata')
+  os.makedirs(metadata_dir)
+  with open(
+      os.path.join(metadata_dir, 'eval_clips_info_FSD50K.json'), 'w'
+  ) as f:
+    json.dump(
+        {
+            '1234': {
+                'license': 'http://creativecommons.org/publicdomain/zero/1.0/'
+            },
+            '253463': {
+                'license': 'http://creativecommons.org/licenses/by-nc/3.0/'
+            },
+            '5678': {'license': 'http://creativecommons.org/licenses/by/3.0/'},
+            '121314': {
+                'license': 'http://creativecommons.org/licenses/by/3.0/'
+            },
+        },
+        f,
+    )
+
   clips_dir = os.path.join(testdata_dir.full_path, 'clips', 'eval')
   os.makedirs(clips_dir)
-  for fname, n_samples in [(1234, 16000), (5678, 24000), (121314, 32000)]:
+  for fname, n_samples in [
+      (1234, 16000),
+      (253463, 16000),
+      (5678, 24000),
+      (121314, 32000),
+  ]:
     wavfile.write(
         os.path.join(clips_dir, f'{fname}.wav'),
         16000,
@@ -71,20 +102,74 @@ class FSD50KTestClassificationTest(absltest.TestCase):
     super().setUp()
     _create_testdata(self)
 
-  def test_sounds(self):
+  def test_full_sounds_retains_non_commercial(self):
     task = fsd50k.FSD50KTestClassification()
     sounds = list(task.multimodal_inputs())
-    self.assertLen(sounds, 3)
-    self.assertEqual(sounds[0].context.id, '1234')
-    self.assertEqual(sounds[1].context.id, '5678')
-    self.assertEqual(sounds[2].context.id, '121314')
+    self.assertLen(sounds, 4)
+    self.assertEqual(
+        [sound.context.id for sound in sounds],
+        ['1234', '253463', '5678', '121314'],
+    )
 
-  def test_examples(self):
+  def test_full_examples_retains_non_commercial(self):
     task = fsd50k.FSD50KTestClassification()
     examples = list(task.examples('classification'))
-    self.assertLen(examples, 3)
+    self.assertLen(examples, 4)
     self.assertEqual(examples[0].example_id, '1234')
     self.assertListEqual(examples[0].label_ids, ['Bark'])
+    self.assertEqual(examples[1].example_id, '253463')
+
+  def test_commercial_uses_commercial_dataset(self):
+    commercial_dir = self.create_tempdir().full_path
+    labels_dir = os.path.join(commercial_dir, 'labels')
+    os.makedirs(labels_dir)
+    pd.DataFrame({
+        'index': [0, 1, 2],
+        'display_name': ['Bark', 'Meow', 'Siren'],
+        'mid': ['m0', 'm1', 'm2'],
+    }).to_csv(
+        os.path.join(labels_dir, 'vocabulary.csv'), index=False, header=False
+    )
+    table = pa.Table.from_pydict(
+        {
+            'fname': [1234, 5678, 121314],
+            'labels': ['Bark', 'Meow', 'Bark,Siren'],
+            'waveform': [
+                np.zeros(160, dtype=np.float32),
+                np.zeros(240, dtype=np.float32),
+                np.zeros(320, dtype=np.float32),
+            ],
+            'sample_rate': [16000, 16000, 16000],
+        },
+        schema=pa.schema(
+            [
+                ('fname', pa.int64()),
+                ('labels', pa.string()),
+                ('waveform', pa.list_(pa.float32())),
+                ('sample_rate', pa.int64()),
+            ],
+            metadata={
+                fsd50k_dataset.COMMERCIAL_ONLY_PARQUET_METADATA_KEY: (
+                    fsd50k_dataset.COMMERCIAL_ONLY_PARQUET_METADATA_VALUE
+                )
+            },
+        ),
+    )
+    pq.write_table(table, os.path.join(commercial_dir, 'test.parquet'))
+    with flagsaver.flagsaver((dataset._DATASET_BASEPATH, commercial_dir)):
+      task = fsd50k.FSD50KTestClassificationCommercial()
+      self.assertIsInstance(
+          task._fsd_dataset, fsd50k_dataset.FSD50KCommercialDataset
+      )
+      sounds = list(task.multimodal_inputs())
+      self.assertEqual(
+          [sound.context.id for sound in sounds], ['1234', '5678', '121314']
+      )
+      examples = list(task.examples('classification'))
+      self.assertEqual(
+          [ex.example_id for ex in examples], ['1234', '5678', '121314']
+      )
+      self.assertListEqual(list(task.class_labels()), ['Bark', 'Meow', 'Siren'])
 
   def test_class_labels(self):
     task = fsd50k.FSD50KTestClassification()
@@ -165,12 +250,46 @@ class FSD50KTestClassificationMetadataTest(absltest.TestCase):
         issubclass(fsd50k.FSD50KTestClassification, fsd50k.FSD50KClassification)
     )
 
+  def test_revisions(self):
+    self.assertIs(
+        fsd50k.FSD50KTestClassification.dataset_cls,
+        fsd50k_dataset.FSD50KDataset,
+    )
+    self.assertEqual(fsd50k.FSD50KTestClassification.metadata.revision, '1.0.0')
+    self.assertEqual(
+        fsd50k.FSD50KTestClassification.metadata.dataset.revision,
+        fsd50k_dataset.FULL_VERSION,
+    )
+
+    self.assertIs(
+        fsd50k.FSD50KTestClassificationCommercial.dataset_cls,
+        fsd50k_dataset.FSD50KCommercialDataset,
+    )
+    self.assertEqual(
+        fsd50k.FSD50KTestClassificationCommercial.metadata.name,
+        'FSD50KTestClassificationCommercial',
+    )
+    self.assertEqual(
+        fsd50k.FSD50KTestClassificationCommercial.metadata.revision, '2.0.0'
+    )
+    self.assertEqual(
+        fsd50k.FSD50KTestClassificationCommercial.metadata.dataset.revision,
+        fsd50k_dataset.COMMERCIAL_VERSION,
+    )
+
 
 class DebugClassTest(absltest.TestCase):
   """Tests for FSD50KTestClassificationDebug."""
 
   def test_size_is_debug(self):
     self.assertEqual(fsd50k.FSD50KTestClassificationDebug.size, 'debug')
+    self.assertIs(
+        fsd50k.FSD50KTestClassificationDebug.dataset_cls,
+        fsd50k_dataset.FSD50KDataset,
+    )
+    self.assertEqual(
+        fsd50k.FSD50KTestClassificationDebug.metadata.revision, '1.0.0'
+    )
 
   def test_metadata_name(self):
     self.assertEqual(
