@@ -48,6 +48,10 @@ class RegisteredTaskMetadataTest(absltest.TestCase):
         'AAEarnings22ChunkedSpeechTranscription',
         'AAVoxPopuliSpeechTranscription',
         'FleursEnUsSpeechTranscription',
+        'LibriSpeechDevCleanSpeechTranscription',
+        'LibriSpeechDevOtherSpeechTranscription',
+        'LibriSpeechTestCleanSpeechTranscription',
+        'LibriSpeechTestOtherSpeechTranscription',
     ):
       self.assertIn(task_name, tasks)
     for name, task_cls in tasks.items():
