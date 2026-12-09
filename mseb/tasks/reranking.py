@@ -65,13 +65,17 @@ class RerankingTask(task.MSEBTask):
             os.path.join(self.embeddings_dir, 'embeddings'), embeddings_by_text
         )
       elif runner is not None:
-        unique_candidates = {}
-        for _, candidate_list in self.candidate_lists():
-          for candidate in candidate_list:
-            unique_candidates[candidate.text] = candidate
-        embeddings_by_text = runner.run(
-            unique_candidates.values(), output_path=self.embeddings_dir
-        )
+        # Encoders that output text predictions rank the candidates themselves,
+        # so there are no candidate embeddings to compute.
+        embeddings_by_text = {}
+        if runner.encoder_output_type() is not types.TextPrediction:
+          unique_candidates = {}
+          for _, candidate_list in self.candidate_lists():
+            for candidate in candidate_list:
+              unique_candidates[candidate.text] = candidate
+          embeddings_by_text = runner.run(
+              unique_candidates.values(), output_path=self.embeddings_dir
+          )
       else:
         logger.warning(
             'Candidate embeddings cache not found in cache directory. Did you'

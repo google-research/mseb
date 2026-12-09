@@ -15,6 +15,7 @@
 import os
 import pathlib
 from typing import Iterable, Sequence
+from unittest import mock
 
 from absl.testing import absltest
 from absl.testing import flagsaver
@@ -347,6 +348,70 @@ class RerankingTest(absltest.TestCase):
     self.assertIsNotNone(task._evaluator)
     self.assertIsNotNone(task._evaluator.candidate_embeddings_by_sound_id)
     self.assertLen(task._evaluator.candidate_embeddings_by_sound_id, 1)
+
+  def test_setup_skips_candidate_encoding_for_text_prediction_encoder(self):
+    class MockRerankingTask(reranking.RerankingTask):
+
+      def candidate_lists(self):
+        return [
+            (
+                'utt_1',
+                [
+                    types.Text(
+                        text='ref_1A',
+                        context=types.TextContextParams(id='ref_1A'),
+                    ),
+                    types.Text(
+                        text='ref_1B',
+                        context=types.TextContextParams(id='ref_1B'),
+                    ),
+                ],
+            ),
+        ]
+
+      def multimodal_inputs(self):
+        raise NotImplementedError()
+
+      def examples(self, sub_task):
+        return [
+            reranking_evaluator.RerankingCandidates(
+                sound_id='utt_1',
+                texts=['ref_1A'],
+                language='en',
+                candidate_texts=['ref_1B', 'ref_1A'],
+            ),
+        ]
+
+      @property
+      def sub_tasks(self):
+        return ['test']
+
+    self.enter_context(
+        flagsaver.flagsaver((
+            reranking.task.TASK_CACHE_BASEPATH,
+            self.create_tempdir().full_path,
+        ))
+    )
+    runner = mock.create_autospec(runner_lib.EncoderRunner, instance=True)
+    runner.encoder_output_type.return_value = types.TextPrediction
+
+    task = MockRerankingTask()
+    task.setup(runner=runner)
+
+    runner.run.assert_not_called()
+    self.assertEmpty(task._evaluator.candidate_embeddings_by_sound_id)
+    scores = task.compute_scores(
+        embeddings={
+            'utt_1': types.TextPrediction(
+                prediction=types.ValidListPrediction(
+                    [{'id': 1}, {'id': 0}]
+                ).to_json(),
+                context=types.PredictionContextParams(id='utt_1'),
+            ),
+        }
+    )
+    self.assertEqual(scores['test'][0].metric, 'MAP')
+    self.assertEqual(scores['test'][0].value, 1.0)
 
 
 if __name__ == '__main__':
