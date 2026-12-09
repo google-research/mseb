@@ -17,6 +17,8 @@ import json
 import os
 import pathlib
 import shutil
+from unittest import mock
+
 from absl import flags
 from absl.testing import absltest
 from absl.testing import flagsaver
@@ -208,6 +210,19 @@ class BaseClassTest(absltest.TestCase):
     self.assertEqual(
         task.sub_tasks, ['speaker_gender', 'speaker_age', 'speaker_id']
     )
+
+  def test_multimodal_inputs_beam_passes_locale_and_size(self):
+    with flagsaver.flagsaver((dataset._DATASET_BASEPATH, '/tmp/svq')):
+      # Locale/size subclasses are dynamically added to globals(), so getattr
+      # avoids static attribute errors in Pyrefly/pytype.
+      task = getattr(svq, 'SVQClusteringEnUsDebug')()
+      with mock.patch.object(
+          task.svq_dataset, 'get_task_sounds_beam', autospec=True
+      ) as mock_beam:
+        task.multimodal_inputs_beam()
+        mock_beam.assert_called_once_with(
+            'utts_en_us_*', locale='en_us', size='debug'
+        )
 
 
 if __name__ == '__main__':

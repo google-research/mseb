@@ -88,21 +88,11 @@ class SVQSpeechTranscription(TranscriptionTask):
     ]
 
   def _task_data(self, task_data_key: str, dtype: dict[str, Any] | None = None):
-    df = self.svq_dataset.get_task_data(task_data_key, dtype=dtype)
+    df = self.svq_dataset.get_task_data(
+        task_data_key, dtype=dtype, size=self.size
+    )
     if self.locale:
       df = df[df.locale == self.locale]
-    if self.size is not None:
-      candidate_cols = [
-          'span_context_id_cross_lang',
-          'span_context_id_in_lang',
-          'passage_id_cross_lang',
-          'passage_id_in_lang',
-      ]
-      available_cols = [col for col in candidate_cols if col in df.columns]
-      assert available_cols
-      coalesced = df[available_cols].bfill(axis=1).iloc[:, 0]
-      mask = coalesced.map(getattr(svq, f'is_member_of_{self.size}'))
-      df = df[mask]
     return df
 
   def multimodal_inputs(self) -> Iterable[types.Sound]:
@@ -131,7 +121,7 @@ class SVQSpeechTranscription(TranscriptionTask):
 
   def multimodal_inputs_beam(self):
     return self.svq_dataset.get_task_sounds_beam(
-        f'utts_{self.locale}_*', locale=self.locale
+        f'utts_{self.locale}_*', locale=self.locale, size=self.size
     )
 
   def examples(self, sub_task: str) -> Iterable[TranscriptTruth]:

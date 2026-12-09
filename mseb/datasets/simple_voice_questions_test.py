@@ -844,6 +844,209 @@ class SimpleVoiceQuestionsBeamTest(absltest.TestCase):
     with self.assertRaisesRegex(ValueError, "Parquet files with version <"):
       dataset.get_task_data("no_meta")
 
+  def _read_test_wav(self) -> bytes:
+    testdata_path = os.path.join(
+        pathlib.Path(os.path.abspath(__file__)).parent.parent, "testdata"
+    )
+    with open(os.path.join(testdata_path, "roses-are.wav"), "rb") as f_wav:
+      return f_wav.read()
+
+  def _write_parquet(self, path: str, columns: dict[str, list[object]]) -> None:
+    pq.write_table(pa.Table.from_pandas(pd.DataFrame(columns)), path)
+
+  def test_get_task_sounds_beam_filters_by_size(self):
+    temp_dir = self.create_tempdir().full_path
+    self._write_parquet(
+        os.path.join(temp_dir, "parquet_size_task.parquet"),
+        {
+            "utt_id": ["utt_debug", "utt_non_debug"],
+            "locale": ["en_us", "en_us"],
+            "speaker_id": ["s1", "s2"],
+            "speaker_age": [25, 30],
+            "speaker_gender": ["Female", "Male"],
+            "text": ["hello debug", "hello other"],
+            "span_context_id_in_lang": [
+                None,
+                "english-9999999999999999999-0",
+            ],
+            "passage_id_in_lang": [
+                "english-1023841985531689286-0",
+                "english-9999999999999999999-0",
+            ],
+            "waveform": [self._read_test_wav(), b"not-decoded-if-filtered"],
+        },
+    )
+    dataset = svq.SimpleVoiceQuestionsDataset(base_path=temp_dir)
+    with test_pipeline.TestPipeline() as p:
+      sounds = p | dataset.get_task_sounds_beam(
+          "parquet_size_task", locale="en_us", size="debug"
+      )
+      beam_testing_util.assert_that(
+          sounds | beam.Map(lambda s: s.context.id),
+          beam_testing_util.equal_to(["utt_debug"]),
+      )
+
+  def test_get_task_sounds_beam_unknown_size_raises(self):
+    temp_dir = self.create_tempdir().full_path
+    self._write_parquet(
+        os.path.join(temp_dir, "parquet_size_task.parquet"),
+        {
+            "utt_id": ["utt_1"],
+            "passage_id_in_lang": ["english-1023841985531689286-0"],
+        },
+    )
+    dataset = svq.SimpleVoiceQuestionsDataset(base_path=temp_dir)
+    with self.assertRaisesRegex(ValueError, "Unknown SVQ size"):
+      dataset.get_task_sounds_beam("parquet_size_task", size="unknown")
+
+  def test_read_parquet_records_missing_size_columns_raises(self):
+    temp_dir = self.create_tempdir().full_path
+    parquet_path = os.path.join(temp_dir, "no_size_cols.parquet")
+    self._write_parquet(
+        parquet_path,
+        {
+            "utt_id": ["utt_1"],
+            "locale": ["en_us"],
+            "waveform": [b"bytes"],
+        },
+    )
+    read_fn = svq._ReadParquetRecordsFn(
+        columns=svq._SOUND_COLUMNS, size="debug"
+    )
+    with self.assertRaisesRegex(ValueError, "No available columns for size"):
+      list(read_fn.process(parquet_path))
+
+  def test_get_task_data_beam_filters_by_size_with_default_columns(self):
+    temp_dir = self.create_tempdir().full_path
+    self._write_parquet(
+        os.path.join(temp_dir, "parquet_default_cols.parquet"),
+        {
+            "utt_id": ["utt_debug", "utt_precedence_non_debug"],
+            "locale": ["en_us", "en_us"],
+            "speaker_id": ["s1", "s2"],
+            "speaker_age": [25, 30],
+            "speaker_gender": ["Female", "Male"],
+            "text": ["debug", "precedence"],
+            "prompt": ["keep_prompt", "drop_prompt"],
+            "span_context_id_in_lang": [
+                None,
+                "english-9999999999999999999-0",
+            ],
+            "passage_id_in_lang": [
+                "english-1023841985531689286-0",
+                "english-1023841985531689286-0",
+            ],
+            "waveform": [self._read_test_wav(), b"not-decoded"],
+        },
+    )
+    dataset = svq.SimpleVoiceQuestionsDataset(base_path=temp_dir)
+    with test_pipeline.TestPipeline() as p:
+      records = p | dataset.get_task_data_beam(
+          "parquet_default_cols", size="debug"
+      )
+      beam_testing_util.assert_that(
+          records | beam.Map(lambda r: (r["utt_id"], r["prompt"])),
+          beam_testing_util.equal_to([("utt_debug", "keep_prompt")]),
+      )
+
+  def test_all_null_size_columns_raises_in_beam_and_pandas(self):
+    temp_dir = self.create_tempdir().full_path
+    parquet_path = os.path.join(temp_dir, "parquet_all_null.parquet")
+    self._write_parquet(
+        parquet_path,
+        {
+            "utt_id": ["utt_all_null"],
+            "locale": ["en_us"],
+            "span_context_id_in_lang": [None],
+            "passage_id_in_lang": [None],
+            "waveform": [b"not-decoded"],
+        },
+    )
+    read_fn = svq._ReadParquetRecordsFn(
+        columns=svq._SOUND_COLUMNS, size="debug"
+    )
+    with self.assertRaisesRegex(ValueError, "has no non-null ID"):
+      list(read_fn.process(parquet_path))
+
+    df = pd.DataFrame({
+        "utt_id": ["utt_all_null"],
+        "span_context_id_in_lang": [None],
+        "passage_id_in_lang": [None],
+    })
+    with self.assertRaisesRegex(ValueError, "no non-null ID"):
+      svq.filter_df_by_size(df, "debug")
+
+  def test_get_task_data_filters_by_size(self):
+    temp_dir = self.create_tempdir().full_path
+    jsonl_path = os.path.join(temp_dir, "jsonl_pandas_size.jsonl")
+    with open(jsonl_path, "w", encoding="utf-8") as f:
+      f.write(
+          '{"utt_id": "utt_debug", "locale": "en_us",'
+          ' "passage_id_in_lang": "english-1023841985531689286-0"}\n'
+      )
+      f.write(
+          '{"utt_id": "utt_other", "locale": "en_us",'
+          ' "passage_id_in_lang": "english-9999999999999999999-0"}\n'
+      )
+    dataset = svq.SimpleVoiceQuestionsDataset(base_path=temp_dir)
+    df = dataset.get_task_data("jsonl_pandas_size", size="debug")
+    self.assertEqual(list(df["utt_id"]), ["utt_debug"])
+
+  def test_get_task_sounds_beam_jsonl_filters_by_size(self):
+    testdata_path = os.path.join(
+        pathlib.Path(os.path.abspath(__file__)).parent.parent, "testdata"
+    )
+    temp_dir = self.create_tempdir().full_path
+    for name in ("utt_index.jsonl", "utts_test.array_record"):
+      os.symlink(
+          os.path.join(testdata_path, name), os.path.join(temp_dir, name)
+      )
+    jsonl_path = os.path.join(temp_dir, "jsonl_size_task.jsonl")
+    with open(jsonl_path, "w", encoding="utf-8") as f:
+      f.write(
+          '{"utt_id": "utt_14868079180393484423", "locale": "en_us",'
+          ' "passage_id_in_lang": "english-1023841985531689286-0"}\n'
+      )
+      f.write(
+          '{"utt_id": "utt_dropped", "locale": "en_us",'
+          ' "passage_id_in_lang": "english-9999999999999999999-0"}\n'
+      )
+    dataset = svq.SimpleVoiceQuestionsDataset(base_path=temp_dir)
+    with test_pipeline.TestPipeline() as p:
+      sounds = p | dataset.get_task_sounds_beam(
+          "jsonl_size_task", locale="en_us", size="debug"
+      )
+      beam_testing_util.assert_that(
+          sounds | beam.Map(lambda s: s.context.id),
+          beam_testing_util.equal_to(["utt_14868079180393484423"]),
+      )
+
+  def test_get_task_sounds_beam_jsonl_missing_size_columns_raises(self):
+    temp_dir = self.create_tempdir().full_path
+    jsonl_path = os.path.join(temp_dir, "jsonl_no_size_cols.jsonl")
+    with open(jsonl_path, "w", encoding="utf-8") as f:
+      f.write('{"utt_id": "utt_1", "locale": "en_us"}\n')
+    dataset = svq.SimpleVoiceQuestionsDataset(base_path=temp_dir)
+    # DirectRunner raises ValueError directly; OSS FnApiRunner wraps it in
+    # RuntimeError with the ValueError message.
+    with self.assertRaisesRegex(
+        (ValueError, RuntimeError), "has no non-null ID"
+    ):
+      with test_pipeline.TestPipeline() as p:
+        _ = p | dataset.get_task_sounds_beam(
+            "jsonl_no_size_cols", locale="en_us", size="debug"
+        )
+
+  def test_filter_df_by_size_empty_dataframe_preserves_columns(self):
+    empty_df = pd.DataFrame(
+        columns=["utt_id", "locale", "span_context_id_in_lang"]
+    )
+    filtered = svq.filter_df_by_size(empty_df, "debug")
+    self.assertEmpty(filtered)
+    self.assertEqual(
+        list(filtered.columns), ["utt_id", "locale", "span_context_id_in_lang"]
+    )
+
 
 class DebugAndCompactIdsTest(absltest.TestCase):
 

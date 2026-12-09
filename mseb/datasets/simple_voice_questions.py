@@ -25,7 +25,7 @@ import os
 import posixpath
 import re
 import threading
-from typing import Any, BinaryIO, Collection, Mapping
+from typing import Any, BinaryIO, Callable, Collection, Mapping
 
 import apache_beam as beam
 from array_record.python import array_record_module as array_record
@@ -267,24 +267,99 @@ class _ReadParquetRecordsFn(beam.DoFn):
       columns: Collection[str] | None = None,
       streaming: bool = False,
       repo_id: str = DEFAULT_REPO_ID,
+      size: str | None = None,
+      size_fn: Callable[[str], bool] | None = None,
   ):
     self._columns = tuple(columns) if columns is not None else None
     self._streaming = streaming
     self._repo_id = repo_id
+    self._size = size
+    self._size_fn = size_fn
 
   def process(self, file_path: str):
+    size_fn = self._size_fn
+    if size_fn is None and self._size is not None:
+      size_fn = get_size_filter(self._size)
     with _open_binary_file(
         file_path, self._streaming, self._repo_id
     ) as parquet_f:
       pf = pq.ParquetFile(parquet_f, pre_buffer=True)
+      if size_fn is not None and set(SIZE_ID_COLUMNS).isdisjoint(
+          pf.schema_arrow.names
+      ):
+        raise ValueError(
+            f"No available columns for size {self._size!r} in"
+            f" {pf.schema_arrow.names}"
+        )
       read_columns = None
       if self._columns is not None:
         requested = _SOUND_COLUMNS | set(self._columns)
+        if size_fn is not None:
+          requested |= set(SIZE_ID_COLUMNS)
         read_columns = [c for c in pf.schema_arrow.names if c in requested]
       for batch in pf.iter_batches(
           batch_size=_PARQUET_BATCH_SIZE, columns=read_columns
       ):
-        yield from batch.to_pylist()
+        for record in batch.to_pylist():
+          if size_fn is None or _record_matches_size_fn(record, size_fn):
+            yield record
+
+
+SIZE_ID_COLUMNS = (
+    "span_context_id_cross_lang",
+    "span_context_id_in_lang",
+    "passage_id_cross_lang",
+    "passage_id_in_lang",
+)
+
+
+def get_size_filter(size: str) -> Callable[[str], bool]:
+  """Returns the membership predicate for a supported SVQ size split."""
+  size_fn = _SIZE_FILTERS.get(size)
+  if size_fn is None:
+    raise ValueError(f"Unknown SVQ size: {size!r}")
+  return size_fn
+
+
+def _record_matches_size_fn(
+    record: dict[str, Any], size_fn: Callable[[str], bool]
+) -> bool:
+  """Returns whether a task record matches `size_fn`.
+
+  The first non-null column in `SIZE_ID_COLUMNS` decides membership, matching
+  `DataFrame.bfill(axis=1)` in `filter_df_by_size`.
+
+  Args:
+    record: Task record mapping column names to values.
+    size_fn: Membership predicate for the requested SVQ size split.
+
+  Raises:
+    ValueError: If no column in `SIZE_ID_COLUMNS` has a non-null value.
+  """
+  for col in SIZE_ID_COLUMNS:
+    val = record.get(col)
+    if val is not None and pd.notna(val):
+      return size_fn(val)
+  raise ValueError(
+      f"Record {record.get('utt_id')!r} has no non-null ID in"
+      f" {SIZE_ID_COLUMNS}."
+  )
+
+
+def filter_df_by_size(df: pd.DataFrame, size: str) -> pd.DataFrame:
+  """Filters an SVQ task DataFrame to rows belonging to `size`."""
+  size_fn = get_size_filter(size)
+  available_cols = [col for col in SIZE_ID_COLUMNS if col in df.columns]
+  if not available_cols:
+    raise ValueError(
+        f"No available columns for size {size!r} in {list(df.columns)}"
+    )
+  coalesced = df[available_cols].bfill(axis=1).iloc[:, 0]
+  if coalesced.isna().any():
+    raise ValueError(
+        f"Found row(s) with no non-null ID in {SIZE_ID_COLUMNS}."
+    )
+  return df[coalesced.map(size_fn).astype(bool)]
 
 
 class ReadTaskData(beam.PTransform):
@@ -298,13 +373,35 @@ class ReadTaskData(beam.PTransform):
       columns: Collection[str] | None = None,
       streaming: bool = False,
       repo_id: str = DEFAULT_REPO_ID,
+      size: str | None = None,
   ):
+    """Initializes the ReadTaskData transform.
+
+    Args:
+      base_path: Root directory containing the SVQ dataset files.
+      index: Optional preloaded utterance index DataFrame.
+      task_files: Resolved Parquet or JSONL task file paths.
+      columns: Optional column names to project when reading Parquet task files;
+        `_SOUND_COLUMNS` (and `SIZE_ID_COLUMNS` when `size` is set) are always
+        retained.
+      streaming: Whether to stream Parquet files from Hugging Face.
+      repo_id: Hugging Face repository ID used when `streaming=True`.
+      size: Optional size split name (`'debug'` or `'compact'`) to filter
+        records by before shuffling and decoding audio. `None` disables size
+        filtering.
+
+    Raises:
+      ValueError: If `size` is not a supported SVQ size split or `task_files` is
+        invalid.
+    """
+    self._size_fn = get_size_filter(size) if size is not None else None
     self._base_path = base_path
     self._index = index
     self._task_files = list(task_files)
     self._columns = columns
     self._streaming = streaming
     self._repo_id = repo_id
+    self._size = size
     if not self._task_files:
       raise ValueError("task_files must not be empty.")
     is_parquet = [f.endswith(".parquet") for f in self._task_files]
@@ -327,6 +424,8 @@ class ReadTaskData(beam.PTransform):
                   columns=self._columns,
                   streaming=self._streaming,
                   repo_id=self._repo_id,
+                  size=self._size,
+                  size_fn=self._size_fn,
               )
           )
           | "ReshuffleParquetRecords" >> beam.Reshuffle()
@@ -338,6 +437,10 @@ class ReadTaskData(beam.PTransform):
           | "ReadTaskJson" >> beam.io.ReadAllFromText()
           | "ParseTaskJson" >> beam.Map(json.loads)
       )
+      if self._size_fn is not None:
+        records = records | f"FilterRecordsBySize_{self._size}" >> beam.Filter(
+            _record_matches_size_fn, self._size_fn
+        )
     return records | "LoadAudio" >> beam.ParDo(
         _LoadAudioFn(
             self._base_path,
@@ -661,7 +764,10 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
     return matched_files, path.endswith(".parquet")
 
   def get_task_data(
-      self, task_name: str | None = None, dtype: Mapping[str, Any] | None = None
+      self,
+      task_name: str | None = None,
+      dtype: Mapping[str, Any] | None = None,
+      size: str | None = None,
   ) -> pd.DataFrame:
     """Loads the task data for the given task name.
 
@@ -671,17 +777,23 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
         preferred; JSONL format is deprecated and will be removed in a future
         release.
       dtype: The dtype for the columns (deprecated, only used for JSONL format).
+      size: Optional size split name (`'debug'` or `'compact'`) to filter rows
+        by. `None` disables size filtering.
 
     Returns:
       A pandas DataFrame containing the task data.
 
     Raises:
       FileNotFoundError: If the task file does not exist.
+      ValueError: If `size` is unknown or required `SIZE_ID_COLUMNS` are missing
+        or all-null.
     """
     if task_name is None:
       raise ValueError(
           "task_name must be provided for SimpleVoiceQuestionsDataset."
       )
+    if size is not None:
+      get_size_filter(size)
     matched_files, is_parquet = self._resolve_task_files(task_name)
 
     dfs = []
@@ -698,20 +810,32 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
       for f in matched_files:
         with _open_binary_file(f, self.streaming, self.repo_id) as jsonl_f:
           dfs.append(pd.read_json(jsonl_f, lines=True, dtype=dtype))  # pyrefly: ignore[no-matching-overload]
-    return pd.concat(dfs, ignore_index=True) if len(dfs) > 1 else dfs[0]  # pyrefly: ignore[bad-return]
+    df = pd.concat(dfs, ignore_index=True) if len(dfs) > 1 else dfs[0]
+    if size is not None:
+      df = filter_df_by_size(df, size)
+    return df  # pyrefly: ignore[bad-return]
 
   def get_task_data_beam(
-      self, task_name: str, columns: Collection[str] | None = None
+      self,
+      task_name: str,
+      columns: Collection[str] | None = None,
+      size: str | None = None,
   ) -> beam.PTransform:
     """Loads the task data with audio for the given task name with beam.
 
     Args:
       task_name: The name or wildcard pattern of the task file.
       columns: Optional column names to project when reading Parquet task files;
-        `_SOUND_COLUMNS` required to construct `Sound` are always retained.
+        `_SOUND_COLUMNS` (and `SIZE_ID_COLUMNS` when `size` is set) are always
+        retained.
+      size: Optional size split name (`'debug'` or `'compact'`) to filter
+        records by before decoding audio. `None` disables size filtering.
 
     Returns:
       A Beam PTransform yielding task records with `"sound"` populated.
+
+    Raises:
+      ValueError: If `size` is not a supported SVQ size split.
     """
     matched_files, _ = self._resolve_task_files(task_name)
     return ReadTaskData(
@@ -721,18 +845,36 @@ class SimpleVoiceQuestionsDataset(base.MsebDataset):
         columns=columns,
         streaming=self.streaming,
         repo_id=self.repo_id,
+        size=size,
     )
 
   def get_task_sounds_beam(
-      self, task_name: str | None = None, locale: str | None = None
+      self,
+      task_name: str | None = None,
+      locale: str | None = None,
+      size: str | None = None,
   ) -> beam.PTransform:
-    """Loads the task data with audio for the given task name with beam."""
+    """Loads the task sounds with audio for the given task name with beam.
+
+    Args:
+      task_name: The name or wildcard pattern of the task file.
+      locale: Optional locale tag (e.g., `'en_us'`) to filter sounds by.
+      size: Optional size split name (`'debug'` or `'compact'`) to filter
+        records by before decoding audio. `None` disables size filtering.
+
+    Returns:
+      A Beam PTransform yielding `types.Sound` objects.
+
+    Raises:
+      ValueError: If `task_name` is `None` or `size` is not a supported SVQ size
+        split.
+    """
     if task_name is None:
       raise ValueError(
           "task_name must be provided for SimpleVoiceQuestionsDataset."
       )
     transform = self.get_task_data_beam(
-        task_name, columns=_SOUND_COLUMNS
+        task_name, columns=_SOUND_COLUMNS, size=size
     ) | "TakeSound" >> beam.Map(
         lambda x: x["sound"]
     )
@@ -802,3 +944,9 @@ def is_member_of_compact(passage_id: str) -> bool:
   ).digest()
   fp64 = int.from_bytes(digest[:8], byteorder="little")
   return fp64 % 10 == 0
+
+
+_SIZE_FILTERS: Mapping[str, Callable[[str], bool]] = {
+    "debug": is_member_of_debug,
+    "compact": is_member_of_compact,
+}

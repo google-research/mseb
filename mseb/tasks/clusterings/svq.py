@@ -35,23 +35,11 @@ class SVQClustering(clustering.ClusteringTask):
 
   def _task_data(self, sub_task: str | None = None):
     locale_pattern = '*' if self.locale is None else self.locale
-    df = self.svq_dataset.get_task_data(f'utts_{locale_pattern}_*')
+    df = self.svq_dataset.get_task_data(
+        f'utts_{locale_pattern}_*', size=self.size
+    )
     if sub_task:
       df = df[df[f'clusterings/{sub_task}']]
-    if self.size is not None:
-      candidate_cols = [
-          'span_context_id_cross_lang',
-          'span_context_id_in_lang',
-          'passage_id_cross_lang',
-          'passage_id_in_lang',
-      ]
-      available_cols = [col for col in candidate_cols if col in df.columns]
-      assert available_cols, (
-          f'No available columns for size {self.size} in {df.columns}'
-      )
-      coalesced = df[available_cols].bfill(axis=1).iloc[:, 0]
-      mask = coalesced.map(getattr(svq, f'is_member_of_{self.size}'))
-      df = df[mask]
     return df
 
   @property
@@ -65,7 +53,7 @@ class SVQClustering(clustering.ClusteringTask):
   def multimodal_inputs_beam(self):
     locale_pattern = '*' if self.locale is None else self.locale
     return self.svq_dataset.get_task_sounds_beam(
-        f'utts_{locale_pattern}_*', locale=self.locale
+        f'utts_{locale_pattern}_*', locale=self.locale, size=self.size
     )
 
   def examples(
