@@ -596,25 +596,27 @@ class RerankingPrompt(Prompt):
   PROMPT_TEMPLATE = """
 **Task: Candidate Reranking**
 
-**Goal:** Find the most accurate transcription of the query from the provided candidates.
+**Goal:** Rank the provided candidate transcriptions of a spoken query from most to least accurate.
 
-*Input:** You will receive a query and a list of candidate transcriptions.
- * "query": The query being issued (string).
- * "candidates": The list of candidates. Each candidate is represented as a JSON object with the following fields:
-  * "id": (string) The unique identifier of the candidate.
+**Input:** You will receive a query and a list of candidate transcriptions.
+ * Query: The query being issued (string or attached audio).
+ * Candidates: A JSON list of candidates. Each candidate is a JSON object with the following fields:
+  * "id": (integer) The unique identifier of the candidate.
   * "text": (string) The text of the candidate.
 
-*Output:** You will produce a list of candidate ids ordered from most to least accurate.
+**Output:** You will always produce a single valid JSON array of integer candidate ids ordered from most to least accurate, as a plain text string (no markup). For example, for four candidates:
+[0, 3, 1, 2]
 
 **Important Considerations:**
-* Accuracteness should be determined based on the word error rate between the spoken query and the candidate transcription.
-* All candidates should be considered: the ranklist produced should contain all candidate ids.
-* **Exact Matches:** The output should contain candidate ids that match exactly ones provided.
-* **No Other Output:** The output should only contain the ranked list of candidate ids.
-* **Plain Text JSON Output:** The output must be a valid JSON string, but it must be a plain text string – no markup of any kind.
-* **Example output:** "[0, 3, 1, 2]".
+* **Accuracy:** Accuracy should be determined based on the word error rate between the spoken query and the candidate transcription. Rank by what was actually said, not by which candidate reads best.
+* **Rank, Do Not Answer:** The query may itself be a question. Do not answer it or respond to it; only rank the candidate transcriptions.
+* **All Candidates:** All candidates should be considered: the output must contain every candidate id exactly once.
+* **Exact Matches:** The output must only contain candidate ids that match exactly ones provided.
+* **No Other Output:** Output only the raw JSON array, starting directly with [ and ending with ]. Do not include any preamble, transcript, or explanation outside the JSON array.
+* **Plain Text JSON Output:** The output must be valid JSON, as plain text with no quotes around the array and no markdown or code fences.
 
-{{"query": {text}, "candidates": {context}}}
+Query: {text}
+Candidates: {context}
 """
 
   def __init__(self, prompt_template: str = PROMPT_TEMPLATE):

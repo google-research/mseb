@@ -273,6 +273,50 @@ class PromptTest(absltest.TestCase):
         prompt.ProcessResponse(self.NO_RESPONSE_STR), self.NO_RESPONSE_STR
     )
 
+  def test_reranking_prompt(self):
+    prompt = prompt_lib.RerankingPrompt()
+    self.assertEqual(
+        prompt.ProcessResponse("[0, 3, 1, 2]"),
+        json.dumps([{"id": 0}, {"id": 3}, {"id": 1}, {"id": 2}]),
+    )
+    self.assertEqual(
+        prompt.ProcessResponse('["0", "3", "1", "2"]'),
+        json.dumps([{"id": "0"}, {"id": "3"}, {"id": "1"}, {"id": "2"}]),
+    )
+    # A JSON string that wraps the array is not a ranked list.
+    self.assertEqual(
+        prompt.ProcessResponse('"[0, 3, 1, 2]"'), self.INVALID_ANSWER_STR
+    )
+    self.assertEqual(
+        prompt.ProcessResponse("The ranking is 0, 3, 1, 2."),
+        self.INVALID_ANSWER_STR,
+    )
+    self.assertEqual(
+        prompt.ProcessResponse(self.NO_RESPONSE_STR), self.NO_RESPONSE_STR
+    )
+
+  def test_reranking_prompt_template_formatting(self):
+    prompt = prompt_lib.RerankingPrompt()
+    candidates = json.dumps([
+        {"id": 0, "text": 'what is the "capital" of france'},
+        {"id": 1, "text": "what is the capitol {1} of france"},
+    ])
+    rendered = prompt.GetPromptTemplate().format(
+        text="(in following audio file)", title="None", context=candidates
+    )
+    self.assertIn(
+        "For example, for four candidates:\n[0, 3, 1, 2]\n", rendered
+    )
+    # The example output must not be a quoted string: models copy it verbatim.
+    self.assertNotIn('"[0, 3, 1, 2]"', rendered)
+    self.assertIn("starting directly with [ and ending with ].", rendered)
+    self.assertNotIn("{{", rendered)
+    self.assertNotIn("}}", rendered)
+    self.assertEndsWith(
+        rendered,
+        f"Query: (in following audio file)\nCandidates: {candidates}\n",
+    )
+
   def test_segmentation_prompt(self):
     prompt = prompt_lib.SegmentationPrompt()
     self.assertEqual(
