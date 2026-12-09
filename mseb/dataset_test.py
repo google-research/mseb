@@ -142,6 +142,11 @@ class DatasetTest(absltest.TestCase):
     )
     with self.assertRaises(ValueError):
       dataset.get_base_path(None, None)
+    self.assertIsNone(dataset.get_optional_base_path(None, None))
+    self.assertEqual(
+        dataset.get_optional_base_path(None, "/default/path"),
+        "/default/path",
+    )
 
   @flagsaver.flagsaver(dataset_basepath="/flag/path")
   def test_get_base_path_unparsed_flags(self):

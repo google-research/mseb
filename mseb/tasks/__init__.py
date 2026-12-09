@@ -120,6 +120,11 @@ except ImportError:
   pass
 
 try:
+  from .transcriptions.speech.fleurs import *
+except ImportError:
+  pass
+
+try:
   from .transcriptions.speech.svq import *
 except ImportError:
   pass

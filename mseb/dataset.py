@@ -30,6 +30,31 @@ _DATASET_BASEPATH = flags.DEFINE_string(
 )
 
 
+def get_optional_base_path(
+    basepath: str | None = None,
+    default_basepath: str | None = None,
+) -> str | None:
+  """Resolves the dataset base path from argument, flag, or default, or None.
+
+  Precedence order: explicit `basepath` argument > `--dataset_basepath` flag >
+  `default_basepath`.
+
+  Args:
+    basepath: Explicit dataset base path passed by the caller.
+    default_basepath: Fallback dataset base path when neither `basepath` nor
+      `--dataset_basepath` is set.
+
+  Returns:
+    The resolved dataset base path, or None if all three sources are None.
+  """
+  if basepath is not None:
+    return basepath
+  flag_basepath = flag_values.value_or_default(_DATASET_BASEPATH)
+  if flag_basepath is not None:
+    return flag_basepath
+  return default_basepath
+
+
 def get_base_path(
     basepath: str | None = None,
     default_basepath: str | None = None,
@@ -51,13 +76,9 @@ def get_base_path(
     ValueError: If `basepath`, `--dataset_basepath`, and `default_basepath` are
       all None.
   """
-  if basepath is not None:
-    return basepath
-  flag_basepath = flag_values.value_or_default(_DATASET_BASEPATH)
-  if flag_basepath is not None:
-    return flag_basepath
-  if default_basepath is not None:
-    return default_basepath
+  resolved = get_optional_base_path(basepath, default_basepath)
+  if resolved is not None:
+    return resolved
   raise ValueError(
       "basepath must be provided either as an argument or through the"
       " --dataset_basepath flag, and no default base path is configured for"
