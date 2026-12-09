@@ -334,7 +334,7 @@ class ValidListPrediction(ListPrediction):
     self.items = items
 
   def to_json(self) -> str:
-    return json.dumps(self.items)
+    return json.dumps(self.items, ensure_ascii=False)
 
   def normalize(self, *, k: int | None = None):
     """Normalizes the prediction.

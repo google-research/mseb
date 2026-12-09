@@ -12,9 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import json
-
 from absl.testing import absltest
+from absl.testing import parameterized
 from mseb import types
 from mseb.encoders import converter as converter_lib
 import numpy as np
@@ -60,7 +59,7 @@ class SoundToSoundEmbeddingConverterTest(absltest.TestCase):
     self.assertEqual(embedding.context_text, "context")
 
 
-class SoundEmbeddingToTextConverterTest(absltest.TestCase):
+class SoundEmbeddingToTextConverterTest(parameterized.TestCase):
 
   def test_eval_sound_embedding(self):
     converter = converter_lib.SoundEmbeddingToTextConverter()
@@ -96,7 +95,26 @@ class SoundEmbeddingToTextConverterTest(absltest.TestCase):
     self.assertEqual(text.title_text, "title")
     self.assertEqual(text.context_text, "context")
 
-  def test_eval_sound_embedding_with_json_alignment(self):
+  @parameterized.named_parameters(
+      dict(
+          testcase_name="ascii",
+          transcript="transcript truth",
+          expected_json=(
+              '[{"text": "transcript truth", "start_time": 0.0,'
+              ' "end_time": 2.0}]'
+          ),
+      ),
+      dict(
+          testcase_name="unicode",
+          transcript="日本語",
+          expected_json=(
+              '[{"text": "日本語", "start_time": 0.0, "end_time": 2.0}]'
+          ),
+      ),
+  )
+  def test_eval_sound_embedding_with_json_alignment(
+      self, transcript: str, expected_json: str
+  ):
     converter = converter_lib.SoundEmbeddingToTextConverter(
         output_json_alignment=True
     )
@@ -104,15 +122,15 @@ class SoundEmbeddingToTextConverterTest(absltest.TestCase):
     context = types.SoundContextParams(sample_rate=2, length=4, id="test")
     text = converter.encode([
         types.SoundEmbedding(
-            embedding=np.array(["transcript truth"]),
+            embedding=np.array([transcript]),
+            # np.array() returns NDArray rather than jaxtyping.Float.
             timestamps=np.array([[0.0, 2.0]]),  # pyrefly: ignore[bad-argument-type]
             context=context,
         )
     ])[0]
     self.assertIsInstance(text, types.Text)
     self.assertEqual(text.context.id, "test")
-    self.assertEqual(text.text, json.dumps([{
-        "text": "transcript truth", "start_time": 0.0, "end_time": 2.0}]))
+    self.assertEqual(text.text, expected_json)
 
 
 class TextEmbeddingToTextPredictionConverterTest(absltest.TestCase):

@@ -320,6 +320,21 @@ class ListPredictionTest(parameterized.TestCase):
         ' "blo", "score": 0.25}]',
     )
 
+  def test_valid_list_prediction_to_json_preserves_unicode(self):
+    prediction = types.ValidListPrediction([
+        {"id": 0, "text": "日本語テスト"},
+        {"id": 1, "text": "مرحبا"},
+    ])
+    serialized = prediction.to_json()
+    self.assertEqual(
+        serialized,
+        '[{"id": 0, "text": "日本語テスト"}, {"id": 1, "text": "مرحبا"}]',
+    )
+    self.assertEqual(
+        types.ValidListPrediction.from_json(serialized).items,
+        prediction.items,
+    )
+
   def test_invalid_answer_list_prediction_to_json(self):
     prediction = types.InvalidAnswerListPrediction()
     self.assertEqual(

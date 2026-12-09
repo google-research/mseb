@@ -109,7 +109,7 @@ class SoundEmbeddingToTextConverter(Converter):
               'start_time': timestamps[0],
               'end_time': timestamps[1],
           })
-        text = json.dumps(alignment)
+        text = json.dumps(alignment, ensure_ascii=False)
       else:
         text = str(embedding[0])
       if isinstance(sound_embedding, types.SoundEmbeddingWithTitleAndContext):
