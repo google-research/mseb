@@ -12,6 +12,8 @@ description: >-
 
 # Package, Preview & Submit Leaderboard Results (`mseb-submit-results`)
 
+This skill targets the https://github.com/google-research/mseb repository.
+
 ## 1. Submission Layout (`mseb/results/<model-slug>/`)
 
 `google-research/mseb` (`mseb/results/`) is the version-controlled source of

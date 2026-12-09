@@ -13,6 +13,8 @@ description: >-
 
 # Run & Validate MSEB Evaluations (`mseb-run-eval`)
 
+This skill targets the https://github.com/google-research/mseb repository.
+
 ## 1. Discover Available Encoders, Tasks, and Tracks
 
 Verify exact registered names from an editable checkout
