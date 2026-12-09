@@ -1,7 +1,7 @@
 {
   "name": "mseb",
   "displayName": "MSEB",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Add speech, audio, and multimodal encoders, run benchmark evaluations, and validate leaderboard submissions for the Massive Sound Embedding Benchmark (MSEB).",
   "author": {
     "name": "Google",

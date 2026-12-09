@@ -12,6 +12,8 @@ description: >-
 
 # Add a Model / Encoder to MSEB (`mseb-add-encoder`)
 
+This skill targets the https://github.com/google-research/mseb repository.
+
 ## 1. Choose the Right Encoder Pattern
 
 Inspect what inputs the target MSEB tasks feed to the encoder and what
