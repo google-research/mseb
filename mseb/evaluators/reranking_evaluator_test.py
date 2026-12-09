@@ -129,6 +129,162 @@ class RerankingEvaluatorTest(parameterized.TestCase):
     npt.assert_equal(scores[6].value, 0)
     npt.assert_equal(scores[6].std, 0)
 
+  @parameterized.named_parameters(
+      dict(
+          testcase_name='repeated_relevant_id_in_tail',
+          items=[{'id': 0}, {'id': 1}, {'id': 0}, {'id': 2}, {'id': 0}],
+          expected_map=1.0,
+          expected_ndcg=1.0,
+          expected_mrr=1.0,
+          expected_wer=0.0,
+          expected_cer=0.0,
+      ),
+      dict(
+          testcase_name='repeated_irrelevant_id_before_relevant',
+          items=[{'id': 1}, {'id': 1}, {'id': 0}, {'id': 2}],
+          expected_map=0.5,
+          expected_ndcg=1.0 / np.log2(3),
+          expected_mrr=0.5,
+          expected_wer=1 / 3,
+          expected_cer=1.0,
+      ),
+      dict(
+          testcase_name='mixed_str_and_int_duplicate_ids',
+          items=[{'id': '0'}, {'id': 0}, {'id': 1}],
+          expected_map=1.0,
+          expected_ndcg=1.0,
+          expected_mrr=1.0,
+          expected_wer=0.0,
+          expected_cer=0.0,
+      ),
+      dict(
+          testcase_name='single_unique_relevant_id_after_dedup',
+          items=[{'id': 0}, {'id': 0}, {'id': 0}],
+          expected_map=1.0,
+          expected_ndcg=1.0,
+          expected_mrr=1.0,
+          expected_wer=0.0,
+          expected_cer=0.0,
+      ),
+      dict(
+          testcase_name='single_unique_irrelevant_id_after_dedup',
+          items=[{'id': 1}, {'id': 1}],
+          expected_map=0.0,
+          expected_ndcg=0.0,
+          expected_mrr=0.0,
+          expected_wer=1 / 3,
+          expected_cer=1.0,
+      ),
+      dict(
+          testcase_name='missing_relevant_id',
+          items=[{'id': 1}, {'id': 2}],
+          expected_map=0.0,
+          expected_ndcg=0.0,
+          expected_mrr=0.0,
+          expected_wer=1 / 3,
+          expected_cer=1.0,
+      ),
+      dict(
+          testcase_name='empty_valid_prediction',
+          items=[],
+          expected_map=0.0,
+          expected_ndcg=0.0,
+          expected_mrr=0.0,
+          expected_wer=1.0,
+          expected_cer=1.0,
+      ),
+  )
+  def test_compute_metrics_deduplication_and_edge_cases(
+      self,
+      items,
+      expected_map,
+      expected_ndcg,
+      expected_mrr,
+      expected_wer,
+      expected_cer,
+  ):
+    evaluator = reranking_evaluator.RerankingEvaluator(
+        candidate_embeddings_by_sound_id={}, mrr_at_k=10, ndcg_at_k=3
+    )
+    original_items = [dict(item) for item in items]
+    prediction = types.ValidListPrediction(items=items)
+    scores = {
+        s.metric: s.value
+        for s in evaluator.compute_metrics(
+            predictions={'test': prediction},
+            candidates_batch=[
+                reranking_evaluator.RerankingCandidates(
+                    sound_id='test',
+                    texts=['b l i'],
+                    language='en',
+                    candidate_texts=['b l i', 'b l a', 'x y z'],
+                ),
+            ],
+        )
+    }
+    self.assertAlmostEqual(scores['MAP'], expected_map)
+    self.assertAlmostEqual(scores['NDCG'], expected_ndcg)
+    self.assertAlmostEqual(scores['MRR'], expected_mrr)
+    self.assertAlmostEqual(scores['WER'], expected_wer)
+    self.assertAlmostEqual(scores['CER'], expected_cer)
+    self.assertEqual(scores['InvalidResultRate'], 0.0)
+    self.assertEqual(scores['NoResultRate'], 0.0)
+    # compute_metrics must not mutate prediction.items in place.
+    self.assertEqual(prediction.items, original_items)
+
+  @parameterized.named_parameters(
+      dict(
+          testcase_name='negative_id_does_not_wrap_around',
+          items=[{'id': -1}, {'id': 0}, {'id': 1}],
+          expected_map=1 / 3,
+          expected_ndcg=1.0 / np.log2(4),
+          expected_mrr=1 / 3,
+      ),
+      dict(
+          testcase_name='out_of_range_positive_id',
+          items=[{'id': 99}, {'id': 1}, {'id': 0}],
+          expected_map=0.5,
+          expected_ndcg=1.0 / np.log2(3),
+          expected_mrr=0.5,
+      ),
+      dict(
+          testcase_name='boolean_id_treated_as_invalid',
+          items=[{'id': True}, {'id': 1}, {'id': 0}],
+          expected_map=0.5,
+          expected_ndcg=1.0 / np.log2(3),
+          expected_mrr=0.5,
+      ),
+  )
+  def test_compute_metrics_bounds_checks(
+      self,
+      items,
+      expected_map,
+      expected_ndcg,
+      expected_mrr,
+  ):
+    evaluator = reranking_evaluator.RerankingEvaluator(
+        candidate_embeddings_by_sound_id={}, mrr_at_k=10, ndcg_at_k=3
+    )
+    scores = {
+        s.metric: s.value
+        for s in evaluator.compute_metrics(
+            predictions={'test': types.ValidListPrediction(items=items)},
+            candidates_batch=[
+                reranking_evaluator.RerankingCandidates(
+                    sound_id='test',
+                    texts=['b l i'],
+                    language='en',
+                    candidate_texts=['b l a', 'b l i'],
+                ),
+            ],
+        )
+    }
+    self.assertAlmostEqual(scores['MAP'], expected_map)
+    self.assertAlmostEqual(scores['NDCG'], expected_ndcg)
+    self.assertAlmostEqual(scores['MRR'], expected_mrr)
+    self.assertEqual(scores['WER'], 1.0)
+    self.assertEqual(scores['CER'], 1.0)
+
 
 if __name__ == '__main__':
   absltest.main()

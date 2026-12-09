@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import Callable, Mapping, Sequence
+from typing import Any, Callable, Hashable, Mapping, Sequence
 
 import jaxtyping
 from mseb import evaluator
@@ -93,6 +93,37 @@ class RerankingCandidates:
 
 
 RerankingPredictionsCache = Mapping[str, types.ListPrediction]
+
+
+def _normalize_predicted_items(
+    items: Sequence[Mapping[str, Any]],
+    candidate_texts: Sequence[str],
+) -> list[dict[str, Any]]:
+  """Deduplicates items by first occurrence of id and resolves text."""
+  normalized: list[dict[str, Any]] = []
+  seen_ids: set[Hashable] = set()
+  num_candidates = len(candidate_texts)
+  for item in items:
+    raw_id = item.get('id')
+    canonical_id: Hashable | None = None
+    if raw_id is not None and not isinstance(raw_id, bool):
+      try:
+        canonical_id = int(raw_id)
+      except (TypeError, ValueError):
+        if isinstance(raw_id, Hashable):
+          canonical_id = raw_id
+    if canonical_id is not None:
+      if canonical_id in seen_ids:
+        continue
+      seen_ids.add(canonical_id)
+    resolved_item = dict(item)
+    if 'text' not in resolved_item:
+      if isinstance(canonical_id, int) and 0 <= canonical_id < num_candidates:
+        resolved_item['text'] = candidate_texts[canonical_id]
+      else:
+        resolved_item['text'] = ''
+    normalized.append(resolved_item)
+  return normalized
 
 
 class RerankingEvaluator:
@@ -188,14 +219,10 @@ class RerankingEvaluator:
     }
     for candidates in candidates_batch:
       prediction = predictions[candidates.sound_id]
-      if isinstance(prediction, types.ValidListPrediction):
-        predicted_items = prediction.items
-        for item in predicted_items:
-          try:
-            rank = int(item['id'])
-            item['text'] = item.get('text', candidates.candidate_texts[rank])  # pyrefly: ignore[unsupported-operation]
-          except (IndexError, KeyError):
-            item['text'] = ''  # pyrefly: ignore[unsupported-operation]
+      if isinstance(prediction, types.ValidListPrediction) and prediction.items:
+        predicted_items = _normalize_predicted_items(
+            prediction.items, candidates.candidate_texts
+        )
 
         word_error_count, ref_word_count = metrics.compute_word_errors(
             truth=candidates.texts[0],
@@ -225,34 +252,36 @@ class RerankingEvaluator:
                 ),
             )
         )
-        values_by_metric['map'].append(
-            types.WeightedValue(
-                value=sklearn_metrics.average_precision_score(
-                    y_true=[
-                        item['text'] in candidates.texts
-                        for item in predicted_items
-                    ],
-                    # If score is not present, assign pseudo-scores to preserve
-                    # the predicted ranking.
-                    y_score=[
-                        item.get('score', 1 / n)
-                        for n, item in enumerate(predicted_items, 1)
-                    ],
-                ),
-            )
-        )
-        ndcg_value = float(
-            sklearn_metrics.ndcg_score(
-                y_true=[[
-                    item['text'] in candidates.texts for item in predicted_items
-                ]],
-                y_score=[[
-                    item.get('score', 1 / n)
-                    for n, item in enumerate(predicted_items, 1)
-                ]],
-                k=self.ndcg_at_k,
-            )
-        )
+        y_true = [
+            item['text'] in candidates.texts for item in predicted_items
+        ]
+        # If score is not present, assign pseudo-scores to preserve the
+        # predicted ranking.
+        y_score = [
+            item.get('score', 1 / n)
+            for n, item in enumerate(predicted_items, 1)
+        ]
+        if not any(y_true):
+          map_value = 0.0
+          ndcg_value = 0.0
+        elif len(predicted_items) == 1:
+          map_value = 1.0
+          ndcg_value = 1.0
+        else:
+          map_value = float(
+              sklearn_metrics.average_precision_score(
+                  y_true=y_true,
+                  y_score=y_score,
+              )
+          )
+          ndcg_value = float(
+              sklearn_metrics.ndcg_score(
+                  y_true=[y_true],
+                  y_score=[y_score],
+                  k=self.ndcg_at_k,
+              )
+          )
+        values_by_metric['map'].append(types.WeightedValue(value=map_value))
         values_by_metric['ndcg'].append(
             types.WeightedValue(value=ndcg_value)
         )
