@@ -354,3 +354,19 @@ def is_member_of_debug(fname: str | int) -> bool:
   """Returns whether the FSD50K file name is in the debug set."""
   debug_ids = frozenset(['37199', '175151', '329838', '1277'])
   return str(fname) in debug_ids
+
+
+def is_member_of_multilabel_debug(fname: str | int) -> bool:
+  """Returns whether the FSD50K file name is in the multi-label debug set.
+
+  Contains 5 commercial-licensed eval clips <= 10s (3 single-label, 2
+  multi-label) so tiny CLAP feature extraction stays deterministic.
+
+  Args:
+    fname: FSD50K file name or numeric ID.
+
+  Returns:
+    Whether ``fname`` is in the multi-label debug set.
+  """
+  debug_ids = frozenset(['37199', '340355', '417826', '235579', '131199'])
+  return str(fname) in debug_ids

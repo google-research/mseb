@@ -473,6 +473,16 @@ class DebugIdsTest(absltest.TestCase):
     self.assertFalse(fsd50k.is_member_of_debug('non_existent_id'))
     self.assertFalse(fsd50k.is_member_of_debug(''))
 
+  def test_is_member_of_multilabel_debug_true(self):
+    for debug_id in ('37199', '340355', '417826', '235579', '131199'):
+      self.assertTrue(fsd50k.is_member_of_multilabel_debug(debug_id))
+      self.assertTrue(fsd50k.is_member_of_multilabel_debug(int(debug_id)))
+
+  def test_is_member_of_multilabel_debug_false(self):
+    self.assertFalse(fsd50k.is_member_of_multilabel_debug('175151'))
+    self.assertFalse(fsd50k.is_member_of_multilabel_debug('999999'))
+    self.assertFalse(fsd50k.is_member_of_multilabel_debug(''))
+
 
 if __name__ == '__main__':
   absltest.main()

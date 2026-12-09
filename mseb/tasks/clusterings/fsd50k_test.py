@@ -221,10 +221,8 @@ class FSD50KClusteringTest(absltest.TestCase):
     commercial_dir = self.create_tempdir().full_path
     labels_dir = os.path.join(commercial_dir, 'labels')
     os.makedirs(labels_dir)
-    with open(
-        os.path.join(self.testdata_dir.full_path, 'labels', 'vocabulary.csv')
-    ) as src, open(os.path.join(labels_dir, 'vocabulary.csv'), 'w') as dst:
-      dst.write(src.read())
+    with open(os.path.join(labels_dir, 'vocabulary.csv'), 'w') as dst:
+      dst.write('0,Electric_guitar,/m/02sgy\n')
     table = pa.Table.from_pydict(
         {
             'fname': [37199, 175151, 121061],
@@ -280,6 +278,38 @@ class FSD50KClusteringTest(absltest.TestCase):
           ['37199', '175151', '121061'],
       )
       self.assertIsInstance(sounds[0], types.Sound)
+
+  def test_multi_label_clustering_examples(self):
+    task = fsd50k.FSD50KMultiLabelTestClustering()
+    task.setup()
+    examples = list(task.examples('sound_event'))
+    expected_examples = [
+        clustering_evaluator.MultiLabelClusteringExample(
+            '37199', ['Electric_guitar']
+        ),
+        clustering_evaluator.MultiLabelClusteringExample('253463', ['Guitar']),
+        clustering_evaluator.MultiLabelClusteringExample('175151', ['Music']),
+        clustering_evaluator.MultiLabelClusteringExample(
+            '121061', ['Bowed_string_instrument']
+        ),
+        clustering_evaluator.MultiLabelClusteringExample(
+            '240186',
+            ['Bark', 'Bird_vocalization_and_bird_call_and_bird_song'],
+        ),
+        clustering_evaluator.MultiLabelClusteringExample(
+            '999999', ['Bark', 'Growling']
+        ),
+    ]
+    self.assertEqual(examples, expected_examples)
+
+  def test_multi_label_clustering_sounds(self):
+    task = fsd50k.FSD50KMultiLabelTestClustering()
+    task.setup()
+    sounds = list(task.multimodal_inputs())
+    self.assertEqual(
+        [sound.context.id for sound in sounds],
+        ['37199', '253463', '175151', '121061', '240186', '999999'],
+    )
 
 
 class GetLeafLabelsTest(parameterized.TestCase):
@@ -426,6 +456,83 @@ class FSD50KTestClusteringMetadataTest(absltest.TestCase):
     self.assertEqual(
         fsd50k.FSD50KTestClusteringDebug.metadata.revision, '2.0.0'
     )
+
+  def test_multilabel_debug_includes_single_and_multi_label_examples(self):
+    debug_dir = self.create_tempdir().full_path
+    labels_dir = os.path.join(debug_dir, 'labels')
+    os.makedirs(labels_dir)
+    with open(os.path.join(labels_dir, 'vocabulary.csv'), 'w') as dst:
+      dst.write('0,Electric_guitar,/m/02sgy\n')
+    pd.DataFrame({
+        'fname': [37199, 340355, 417826, 235579, 131199, 999999],
+        'labels': [
+            'Electric_guitar,Guitar,Plucked_string_instrument,Musical_instrument,Music',
+            'Applause,Human_group_actions',
+            'Laughter,Human_voice',
+            'Electric_guitar,Strum,Guitar,Plucked_string_instrument,Musical_instrument,Music',
+            'Male_speech_and_man_speaking,Bark,Speech,Human_voice,Dog,Domestic_animals_and_pets,Animal',
+            'Siren,Alarm',
+        ],
+        'waveform': [np.zeros(160, dtype=np.float32)] * 6,
+        'sample_rate': [16000] * 6,
+    }).to_parquet(os.path.join(debug_dir, 'test.parquet'))
+
+    with flagsaver.flagsaver((dataset._DATASET_BASEPATH, debug_dir)):
+      task = fsd50k.FSD50KMultiLabelTestClusteringDebug()
+      task.setup()
+      examples = list(task.examples('sound_event'))
+
+    self.assertEqual(
+        examples,
+        [
+            clustering_evaluator.MultiLabelClusteringExample(
+                '37199', ['Electric_guitar']
+            ),
+            clustering_evaluator.MultiLabelClusteringExample(
+                '340355', ['Applause']
+            ),
+            clustering_evaluator.MultiLabelClusteringExample(
+                '417826', ['Laughter']
+            ),
+            clustering_evaluator.MultiLabelClusteringExample(
+                '235579', ['Electric_guitar', 'Strum']
+            ),
+            clustering_evaluator.MultiLabelClusteringExample(
+                '131199', ['Male_speech_and_man_speaking', 'Bark']
+            ),
+        ],
+    )
+
+
+class FSD50KMultiLabelTestClusteringMetadataTest(absltest.TestCase):
+  """Tests for FSD50K multi-label clustering metadata and debug task."""
+
+  def test_multi_label_metadata(self):
+    metadata = fsd50k.FSD50KMultiLabelTestClustering.metadata
+    self.assertEqual(metadata.name, 'FSD50KMultiLabelTestClustering')
+    self.assertEqual(metadata.type, 'Clustering')
+    self.assertEqual(metadata.main_score, 'SoftVMeasure')
+    self.assertEqual(
+        [score.metric for score in metadata.scores],
+        ['SoftVMeasure', 'ExtendedBCubedF1', 'ONMI'],
+    )
+    self.assertTrue(
+        issubclass(
+            fsd50k.FSD50KMultiLabelTestClustering,
+            fsd50k.FSD50KMultiLabelClustering,
+        )
+    )
+
+  def test_debug_task_metadata_and_attributes(self):
+    task_cls = fsd50k.FSD50KMultiLabelTestClusteringDebug
+    self.assertEqual(task_cls.split, 'test')
+    self.assertEqual(task_cls.size, 'multilabel_debug')
+    self.assertEqual(
+        task_cls.metadata.name, 'FSD50KMultiLabelTestClusteringDebug'
+    )
+    self.assertEqual(task_cls.metadata.main_score, 'SoftVMeasure')
+    self.assertIn('debug', task_cls.metadata.description)
+    self.assertTrue(issubclass(task_cls, fsd50k.FSD50KMultiLabelClustering))
 
 
 if __name__ == '__main__':

@@ -17,7 +17,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 import functools
 import types as py_types
-from typing import Any
+from typing import Any, override
 
 from mseb import types
 from mseb.datasets import fsd50k
@@ -26,6 +26,9 @@ from mseb.tasks import clustering
 
 __all__ = [
     "FSD50KClustering",
+    "FSD50KMultiLabelClustering",
+    "FSD50KMultiLabelTestClustering",
+    "FSD50KMultiLabelTestClusteringDebug",
     "FSD50KTestClustering",
     "FSD50KTestClusteringCommercial",
     "FSD50KTestClusteringDebug",
@@ -309,6 +312,8 @@ def _build_metadata(
     description: str,
     revision: str,
     dataset_revision: str,
+    main_score: str = "VMeasure",
+    scores: Sequence[types.Score] | None = None,
 ) -> types.TaskMetadata:
   """Builds TaskMetadata for an FSD50K sound event clustering task."""
   return types.TaskMetadata(
@@ -319,14 +324,16 @@ def _build_metadata(
       dataset_documentation_file=_DATASET_DOCUMENTATION_FILE,
       type="Clustering",
       category="audio",
-      main_score="VMeasure",
+      main_score=main_score,
       revision=revision,
       dataset=types.Dataset(
           name="FSD50K",
           path="https://huggingface.co/datasets/Fhrozen/FSD50k",
           revision=dataset_revision,
       ),
-      scores=[clustering_evaluator.vmeasure_score()],
+      scores=list(scores)
+      if scores is not None
+      else [clustering_evaluator.vmeasure_score()],
       eval_splits=["test"],
       eval_langs=["und"],
       domains=["audio", "acoustic", "environmental"],
@@ -334,8 +341,8 @@ def _build_metadata(
   )
 
 
-class FSD50KClustering(clustering.ClusteringTask):
-  """Base class for sound event clustering on the FSD50K dataset."""
+class _FSD50KClusteringMixin:
+  """Shared dataset loading and leaf-label extraction for FSD50K clustering."""
 
   split: str | None = None
   size: str | None = None
@@ -357,14 +364,26 @@ class FSD50KClustering(clustering.ClusteringTask):
   def sub_tasks(self) -> list[str]:
     return ["sound_event"]
 
-  def _single_leaf_records(self) -> Iterable[tuple[dict[str, Any], str]]:
-    """Yields `(record, leaf_label)` pairs for clips with one leaf label."""
+  def _leaf_records(
+      self,
+  ) -> Iterable[tuple[dict[str, Any], Sequence[str]]]:
+    """Yields `(record, leaf_labels)` for clips with at least one leaf."""
     task_data = self._fsd_dataset.get_task_data()
     for record in task_data.to_dict("records"):
       raw_labels = record["labels"]
       if not isinstance(raw_labels, str):
         continue
       leaf_labels = get_leaf_labels(raw_labels.split(","))
+      if leaf_labels:
+        yield record, leaf_labels
+
+
+class FSD50KClustering(_FSD50KClusteringMixin, clustering.ClusteringTask):
+  """Base class for single-label sound event clustering on FSD50K."""
+
+  def _single_leaf_records(self) -> Iterable[tuple[dict[str, Any], str]]:
+    """Yields `(record, leaf_label)` pairs for clips with one leaf label."""
+    for record, leaf_labels in self._leaf_records():
       if len(leaf_labels) == 1:
         yield record, leaf_labels[0]
 
@@ -378,6 +397,27 @@ class FSD50KClustering(clustering.ClusteringTask):
     del sub_task
     for record, label in self._single_leaf_records():
       yield clustering_evaluator.ClusteringExample(str(record["fname"]), label)
+
+
+class FSD50KMultiLabelClustering(
+    _FSD50KClusteringMixin, clustering.MultiLabelClusteringTask
+):
+  """Base class for multi-label sound event clustering on FSD50K."""
+
+  @override
+  def multimodal_inputs(self) -> Iterable[types.Sound]:
+    for record, _ in self._leaf_records():
+      yield self._fsd_dataset.get_sound(record)
+
+  @override
+  def examples(
+      self, sub_task: str
+  ) -> Iterable[clustering_evaluator.MultiLabelClusteringExample]:
+    del sub_task
+    for record, leaf_labels in self._leaf_records():
+      yield clustering_evaluator.MultiLabelClusteringExample(
+          str(record["fname"]), leaf_labels
+      )
 
 
 class FSD50KTestClustering(FSD50KClustering):
@@ -420,4 +460,45 @@ class FSD50KTestClusteringDebug(FSD50KClustering):
       ),
       revision="2.0.0",
       dataset_revision=fsd50k.FULL_VERSION,
+  )
+
+
+class FSD50KMultiLabelTestClustering(FSD50KMultiLabelClustering):
+  split = "test"
+  dataset_cls = fsd50k.FSD50KDataset
+  metadata = _build_metadata(
+      name="FSD50KMultiLabelTestClustering",
+      description=(
+          "Multi-label sound event clustering on the full test split of the"
+          " FSD50K dataset."
+      ),
+      revision="1.0.0",
+      dataset_revision=fsd50k.FULL_VERSION,
+      main_score="SoftVMeasure",
+      scores=[
+          clustering_evaluator.soft_vmeasure_score(),
+          clustering_evaluator.extended_bcubed_f1_score(),
+          clustering_evaluator.onmi_score(),
+      ],
+  )
+
+
+class FSD50KMultiLabelTestClusteringDebug(FSD50KMultiLabelClustering):
+  split = "test"
+  size = "multilabel_debug"
+  dataset_cls = fsd50k.FSD50KDataset
+  metadata = _build_metadata(
+      name="FSD50KMultiLabelTestClusteringDebug",
+      description=(
+          "Multi-label sound event clustering on the debug subset of the"
+          " FSD50K test split."
+      ),
+      revision="1.0.0",
+      dataset_revision=fsd50k.FULL_VERSION,
+      main_score="SoftVMeasure",
+      scores=[
+          clustering_evaluator.soft_vmeasure_score(),
+          clustering_evaluator.extended_bcubed_f1_score(),
+          clustering_evaluator.onmi_score(),
+      ],
   )
