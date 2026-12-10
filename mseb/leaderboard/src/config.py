@@ -659,6 +659,7 @@ def get_language_group(lang: str) -> str:
 
 MODEL_TYPE_OPTIONS: List[str] = [
     "LLM",
+    "Decision",
     "Embedding",
     "ASR-AST",
     "ASR",
@@ -676,8 +677,10 @@ ORGANIZATIONS_ORDER: List[str] = [
 
 
 def _infer_model_type(top_model: str) -> str:
-  """Infers canonical model type (LLM, Embedding, ASR-AST, ASR) from name."""
+  """Infers canonical model type (LLM, Decision, Embedding, ASR-AST, ASR)."""
   low = (top_model or "").lower()
+  if "decision" in low:
+    return "Decision"
   if "whisper" in low or "granite" in low:
     return "ASR-AST"
   if any(

@@ -129,6 +129,23 @@ class ValidateResultsTest(parameterized.TestCase):
     self.assertIn('Overall Leaderboard Row(s)', report)
     self.assertIn('Task [transcription]', report)
 
+  def test_decision_model_type_submission_passes(self):
+    results_dir = pathlib.Path(self.create_tempdir().full_path)
+    _write_model_submission(
+        results_dir,
+        'gemini-decision-1',
+        model_json_payload=_make_model_json_payload(
+            'gemini-decision-1', model_type='Decision'
+        ),
+    )
+
+    result = validate_results.validate_submission(
+        results_dir, model='gemini-decision-1'
+    )
+    self.assertEmpty(result.errors)
+    self.assertEmpty(result.warnings)
+    self.assertIn('Decision', result.overall_table)
+
   @parameterized.named_parameters(
       ('debug_filename', 'SVQEnUsSpeechTranscriptionDebug.jsonl', None),
       ('compact_filename', 'SVQEnUsSpeechTranscriptionCompact.jsonl', None),

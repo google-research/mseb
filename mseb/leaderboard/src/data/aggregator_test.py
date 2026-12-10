@@ -230,6 +230,10 @@ class AggregatorTest(absltest.TestCase):
         aggregator.get_model_facet_info("gecko")["model_type"],
         "Embedding",
     )
+    self.assertEqual(
+        aggregator.get_model_facet_info("gemini-decision-1")["model_type"],
+        "Decision",
+    )
 
     # LCO-Embedding maps to Alibaba
     self.assertEqual(
