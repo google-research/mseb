@@ -22,6 +22,7 @@ import collections
 import dataclasses
 import json
 from typing import Any, AnyStr, Callable, Dict, IO, Iterable, Iterator, List
+import mseb
 from mseb import runner as runner_lib
 from mseb import task as task_lib
 from mseb import types
@@ -41,6 +42,10 @@ class LeaderboardResult:
   tags: list[str] = dataclasses.field(default_factory=list)
   prompt: str | None = None
   task_specific_data: dict[str, Any] | None = None
+  # `mseb.__version__` at generation time; None for results predating this
+  # field. Between releases, code carries a dev version (e.g. `0.6.0.dev0`),
+  # so a final version such as `0.5.0` means the result came from release code.
+  mseb_version: str | None = None
 
   def to_json(self) -> str:
     """Convert metrics to JSON string."""
@@ -62,6 +67,9 @@ class LeaderboardResult:
             if k not in ['dataset', 'scores']
         }
     )
+    # TODO(mseb-dev): Also restore `prompt` and `task_specific_data` (or read
+    # every dataclass field), and cover them in the round-trip test; they are
+    # currently dropped, e.g. by scripts/partition_results.py.
     return LeaderboardResult(
         name=data['name'],
         sub_task_name=data['sub_task_name'],
@@ -70,6 +78,7 @@ class LeaderboardResult:
         url=data.get('url'),
         base_model=data.get('base_model'),
         tags=data.get('tags', []),
+        mseb_version=data.get('mseb_version'),
     )
 
 
@@ -134,6 +143,7 @@ def evaluate_task(
           task_specific_data=task_specific_data.get(sub_task_name)
           if task_specific_data
           else None,
+          mseb_version=mseb.__version__,
       )
       for sub_task_name, scores in scores.items()
   ]
