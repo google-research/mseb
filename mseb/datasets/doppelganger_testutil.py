@@ -48,11 +48,11 @@ def create_mock_dataset(base_dir: str) -> None:
         'event_name': event_id,
         'morphology': 'test',
         'source_clip_id': pair_id,
-        'real_repo_id': 'unused',
-        'real_revision': 'unused',
+        'real_repo_id': 'Fhrozen/FSD50k',
+        'real_revision': 'ccf1acaff12f3f4a4c10052dddafbb6d22152c9b',
         'real_audio_path': real_path,
-        'synthetic_repo_id': 'unused',
-        'synthetic_revision': 'unused',
+        'synthetic_repo_id': 'elliottash/doppelganger',
+        'synthetic_revision': '801be753d84a470a8f94e233e7024a8d306f9842',
         'synthetic_audio_path': synthetic_path,
     })
   pd.DataFrame(records).to_csv(

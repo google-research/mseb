@@ -15,7 +15,11 @@
 """Doppelganger synthetic-real sound-pair dataset."""
 
 from collections.abc import Callable, Mapping
+import ntpath
 import os
+import pathlib
+import posixpath
+import re
 from typing import Any
 
 from etils import epath
@@ -27,10 +31,65 @@ from mseb.datasets import base
 import pandas as pd
 
 _REPO_ID = 'elliottash/doppelganger'
-_REVISION = 'mseb-v1'
+_REVISION = 'eb6170777c1ee5ff68982769b003ab98c3ebf78b'  # mseb-v1
 _METADATA_PATH = 'mseb/test.csv'
+_COMMIT_SHA_RE = re.compile(r'[0-9a-fA-F]{40}')
+_ALLOWED_AUDIO_REPOS: frozenset[str] = frozenset({
+    'Fhrozen/FSD50k',
+    'elliottash/doppelganger',
+})
 
 DEFAULT_BASE_PATH = None
+_REMOTE_PATH_PREFIXES = ()
+
+
+def _is_remote_path(path: str) -> bool:
+  return '://' in path or any(
+      path.startswith(prefix) for prefix in _REMOTE_PATH_PREFIXES
+  )
+
+
+def _check_local_audio_containment(base_path: str, candidate: str) -> None:
+  """Ensures a local POSIX `candidate` stays within `base_path`."""
+  if _is_remote_path(base_path):
+    return
+  base_root = pathlib.Path(base_path).resolve()
+  try:
+    resolved_target = pathlib.Path(candidate).resolve()
+  except (OSError, RuntimeError) as err:
+    raise ValueError(
+        f'Resolved audio path {candidate!r} escapes dataset directory'
+        f' {str(base_root)!r}.'
+    ) from err
+  if (
+      not resolved_target.is_relative_to(base_root)
+      or resolved_target == base_root
+  ):
+    raise ValueError(
+        f'Resolved audio path {candidate!r} escapes dataset directory'
+        f' {str(base_root)!r}.'
+    )
+
+
+def _validate_relative_audio_path(audio_path: Any) -> str:
+  """Validates that `audio_path` stays within the dataset directory."""
+  if (
+      not isinstance(audio_path, str)
+      or not audio_path
+      or '\x00' in audio_path
+      or '\\' in audio_path
+      or ntpath.splitdrive(audio_path)[0]
+  ):
+    raise ValueError(f'Invalid relative audio path: {audio_path!r}.')
+  normalized = posixpath.normpath(audio_path)
+  if (
+      os.path.isabs(audio_path)
+      or posixpath.isabs(audio_path)
+      or normalized in ('.', '..')
+      or normalized.startswith('../')
+  ):
+    raise ValueError(f'Invalid relative audio path: {audio_path!r}.')
+  return normalized
 
 
 class DoppelgangerDataset(base.MsebDataset):
@@ -42,6 +101,7 @@ class DoppelgangerDataset(base.MsebDataset):
       base_path: str | None = None,
       repo_id: str = _REPO_ID,
       revision: str = _REVISION,
+      streaming: bool = False,
       filter_fn: Callable[[Any], bool] | None = None,
   ):
     """Initializes the instance.
@@ -50,9 +110,14 @@ class DoppelgangerDataset(base.MsebDataset):
       split: Dataset split to load (only `'test'` is supported).
       base_path: Root directory containing local Doppelganger metadata and audio
         files. If `None`, resolves via `dataset.get_base_path` using
-        `DEFAULT_BASE_PATH` (or falls back to Hugging Face Hub if unconfigured).
+        `DEFAULT_BASE_PATH` when `streaming` is `False`, or falls back to
+        Hugging Face Hub when `streaming` is `True` or `DEFAULT_BASE_PATH` is
+        unconfigured.
       repo_id: Hugging Face Hub dataset repository ID.
       revision: Hugging Face Hub dataset revision.
+      streaming: If `True` and no explicit `base_path` or `--dataset_basepath`
+        is provided, fetches metadata and requested audio files selectively from
+        Hugging Face Hub instead of `DEFAULT_BASE_PATH`.
       filter_fn: Optional predicate applied to each `pair_id` to filter the
         loaded dataset rows. If `None`, all rows are retained.
     """
@@ -60,14 +125,18 @@ class DoppelgangerDataset(base.MsebDataset):
       raise ValueError(f'Split must be test, but got {split}.')
 
     super().__init__(base_path=base_path, split=split)
+    default_basepath = None if streaming else DEFAULT_BASE_PATH
     try:
       self.base_path = dataset.get_base_path(
-          self.base_path, default_basepath=DEFAULT_BASE_PATH
+          self.base_path, default_basepath=default_basepath
       )
     except ValueError:
       self.base_path = None
+    if not self.base_path:
+      self.base_path = None
     self.repo_id = repo_id
     self.revision = revision
+    self.streaming = streaming
     self._filter_fn = filter_fn
     self._data = self._load_metadata()
 
@@ -119,9 +188,11 @@ class DoppelgangerDataset(base.MsebDataset):
           ' default base path.'
       )
     else:
-      metadata_path = (
-          f'https://huggingface.co/datasets/{self.repo_id}/resolve/'
-          f'{self.revision}/{_METADATA_PATH}'
+      metadata_path = hf_hub_download(
+          repo_id=self.repo_id,
+          filename=_METADATA_PATH,
+          revision=self.revision,
+          repo_type='dataset',
       )
       data = pd.read_csv(
           metadata_path,
@@ -152,10 +223,11 @@ class DoppelgangerDataset(base.MsebDataset):
     path_key = f'{domain}_audio_path'
     repo_key = f'{domain}_repo_id'
     revision_key = f'{domain}_revision'
-    relative_path = str(record[path_key])
+    relative_path = _validate_relative_audio_path(record[path_key])
 
     if self.base_path is not None:
       local_path = os.path.join(self.base_path, relative_path)
+      _check_local_audio_containment(self.base_path, local_path)
       if epath.Path(local_path).exists():
         return local_path
       if (
@@ -167,10 +239,27 @@ class DoppelgangerDataset(base.MsebDataset):
             ' base path.'
         )
 
+    audio_repo_id = record[repo_key]
+    if (
+        not isinstance(audio_repo_id, str)
+        or audio_repo_id not in _ALLOWED_AUDIO_REPOS
+    ):
+      raise ValueError(
+          f'Unexpected Doppelganger {domain} repo_id: {audio_repo_id!r}.'
+      )
+
+    audio_revision = record[revision_key]
+    if not isinstance(audio_revision, str) or not _COMMIT_SHA_RE.fullmatch(
+        audio_revision
+    ):
+      raise ValueError(
+          f'Invalid Doppelganger {domain} revision: {audio_revision!r}.'
+      )
+
     return hf_hub_download(
-        repo_id=str(record[repo_key]),
+        repo_id=audio_repo_id,
         filename=relative_path,
-        revision=str(record[revision_key]),
+        revision=audio_revision,
         repo_type='dataset',
     )
 
