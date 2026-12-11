@@ -487,13 +487,26 @@ class AggregatorTest(absltest.TestCase):
         "LibriSpeechTestCleanSpeechTranscription",
         "LibriSpeechTestOtherSpeechTranscription",
         "FleursEnUsSpeechTranscription",
+        "WaxalAchUgSpeechTranscription",
+        "WaxalAmEtSpeechTranscription",
         "AAEarnings22SpeechTranscription",
         "AAEarnings22ChunkedSpeechTranscription",
         "AAVoxPopuliSpeechTranscription",
     ]
     self.assertEqual(
         config.get_available_task_subsets("transcription", trn_cols),
-        ["SVQSpeech", "LibriSpeech", "Fleurs", "AAEarnings22", "AAVoxPopuli"],
+        [
+            "SVQSpeech",
+            "LibriSpeech",
+            "Fleurs",
+            "Waxal",
+            "AAEarnings22",
+            "AAVoxPopuli",
+        ],
+    )
+    self.assertEqual(
+        config.expand_task_subsets("transcription", ["Waxal"], trn_cols),
+        ["WaxalAchUgSpeechTranscription", "WaxalAmEtSpeechTranscription"],
     )
 
     # Also verify formatted display columns emitted by build_task_dataframe().
@@ -513,9 +526,9 @@ class AggregatorTest(absltest.TestCase):
     )
     self.assertEqual(
         config.get_available_task_subsets(
-            "transcription", ["AAEarnings22", "FleursEnUs"]
+            "transcription", ["AAEarnings22", "FleursEnUs", "WaxalAchUg"]
         ),
-        ["Fleurs", "AAEarnings22"],
+        ["Fleurs", "Waxal", "AAEarnings22"],
     )
 
   @absltest.skipUnless(_HAS_GRADIO, "gradio not installed")

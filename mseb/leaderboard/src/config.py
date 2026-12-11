@@ -885,6 +885,7 @@ TASK_SUBSET_ORDER: Dict[str, List[str]] = {
         "SVQSpeech",
         "LibriSpeech",
         "Fleurs",
+        "Waxal",
         "AAEarnings22",
         "AAVoxPopuli",
     ],
@@ -950,6 +951,8 @@ def get_task_subset(task_key: str, dataset_name: str) -> str:
       return "LibriSpeech"
     if dlow.startswith("fleurs"):
       return "Fleurs"
+    if dlow.startswith("waxal"):
+      return "Waxal"
     if dlow.startswith("aaearnings22"):
       return "AAEarnings22"
     if dlow.startswith("aavoxpopuli"):
