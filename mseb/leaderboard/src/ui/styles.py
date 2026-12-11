@@ -1864,7 +1864,6 @@ button.mseb-dp-close-btn:hover {
     color: var(--text-muted);
     padding: 0.45rem 0;
 }
-
 """
 
 # Viewport-dependent layout, injected through `gr.Blocks(head=...)` rather than

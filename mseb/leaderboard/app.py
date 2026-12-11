@@ -15,7 +15,7 @@
 """MSEB Multi-Tab Gradio Leaderboard Application.
 
 Provides an always-visible sticky top navigation bar (Home, Benchmarks, Models,
-Tasks, GitHub, Documentation) and a hideable right Filters pane grouped into
+Tasks, Analysis, GitHub, Documentation) and a hideable Filters pane grouped into
 Model Filters and Task Filters.
 """
 
@@ -51,6 +51,8 @@ from src.data.aggregator import collect_datasets_by_task
 from src.data.aggregator import compute_filtered_views
 from src.data.aggregator import filter_models_by_facets
 from src.data.aggregator import filter_records_by_facets
+from src.ui.analysis_assets import ANALYSIS_CSS
+from src.ui.analysis_assets import ANALYSIS_HEAD_JS
 from src.ui.components import create_search_bar
 from src.ui.components import extract_choice_values
 from src.ui.components import render_brand_html
@@ -63,6 +65,7 @@ from src.ui.detail_pane import build_task_cell_detail
 from src.ui.detail_pane import resolve_selected_row_idx
 from src.ui.styles import CUSTOM_CSS
 from src.ui.styles import HEAD_CSS
+from src.ui.tabs.analysis_tab import create_analysis_view
 from src.ui.tabs.directory_tabs import create_home_view
 from src.ui.tabs.directory_tabs import create_models_view
 from src.ui.tabs.directory_tabs import create_tasks_view
@@ -696,10 +699,11 @@ def create_app(
     })();
     </script>
     """
+  head_js += f"<script>{ANALYSIS_HEAD_JS}</script>"
 
   with gr.Blocks(
       title="MSEB Leaderboard",
-      css=CUSTOM_CSS,
+      css=CUSTOM_CSS + ANALYSIS_CSS,
       head=head_js,
       theme=theme,
       fill_width=True,
@@ -734,6 +738,9 @@ def create_app(
       )
       nav_tasks_btn = gr.Button(
           "Tasks", size="sm", scale=0, elem_classes=["mseb-nav-btn"]
+      )
+      nav_analysis_btn = gr.Button(
+          "Analysis", size="sm", scale=0, elem_classes=["mseb-nav-btn"]
       )
       gr.HTML(
           '<div aria-hidden="true"></div>', elem_classes=["mseb-topbar-spacer"]
@@ -877,6 +884,10 @@ def create_app(
         # Tasks View
         with gr.Column(visible=False) as tasks_container:
           tasks_handles = create_tasks_view(initial_views["tasks_df"])
+
+        # Analysis View (cross-model / cross-language charts)
+        with gr.Column(visible=False) as analysis_container:
+          create_analysis_view(data)
 
       # Detailed Result Inspector Pane (appears on cell click, left of Filters)
       with gr.Column(
@@ -1166,9 +1177,9 @@ def create_app(
                   interactive=True,
               )
 
-    # 3. Navigation Switching (Home | Benchmarks | Models | Tasks)
-    def _switch_nav(target: str) -> Tuple[Any, ...]:
-      nav_names = ("Home", "Benchmarks", "Models", "Tasks")
+    # 3. Navigation Switching (Home | Benchmarks | Models | Tasks | Analysis)
+    def _switch_nav(target: str, filters_open: bool) -> Tuple[Any, ...]:
+      nav_names = ("Home", "Benchmarks", "Models", "Tasks", "Analysis")
       btn_updates = [
           gr.update(
               elem_classes=(
@@ -1180,8 +1191,18 @@ def create_app(
           for name in nav_names
       ]
       vis_updates = [gr.update(visible=(name == target)) for name in nav_names]
+      # The Filters pane does not drive the Analysis charts (they have their
+      # own controls), so hide it there and restore its state elsewhere.
+      on_analysis = target == "Analysis"
       # Cell details belong to the previous view's tables, so hide them.
-      return (target, *btn_updates, *vis_updates, gr.update(visible=False))
+      return (
+          target,
+          *btn_updates,
+          *vis_updates,
+          gr.update(visible=False),
+          gr.update(visible=filters_open and not on_analysis),
+          gr.update(visible=not filters_open and not on_analysis),
+      )
 
     nav_outputs = [
         active_nav_state,
@@ -1189,24 +1210,28 @@ def create_app(
         nav_benchmarks_btn,
         nav_models_btn,
         nav_tasks_btn,
+        nav_analysis_btn,
         home_container,
         benchmarks_container,
         models_container,
         tasks_container,
+        analysis_container,
         detail_pane,
+        filters_sidebar,
+        filters_rail,
     ]
-    nav_home_btn.click(
-        fn=lambda: _switch_nav("Home"), inputs=[], outputs=nav_outputs
-    )
-    nav_benchmarks_btn.click(
-        fn=lambda: _switch_nav("Benchmarks"), inputs=[], outputs=nav_outputs
-    )
-    nav_models_btn.click(
-        fn=lambda: _switch_nav("Models"), inputs=[], outputs=nav_outputs
-    )
-    nav_tasks_btn.click(
-        fn=lambda: _switch_nav("Tasks"), inputs=[], outputs=nav_outputs
-    )
+    for nav_btn, nav_target in (
+        (nav_home_btn, "Home"),
+        (nav_benchmarks_btn, "Benchmarks"),
+        (nav_models_btn, "Models"),
+        (nav_tasks_btn, "Tasks"),
+        (nav_analysis_btn, "Analysis"),
+    ):
+      nav_btn.click(
+          fn=lambda is_open, t=nav_target: _switch_nav(t, is_open),
+          inputs=[filters_open_state],
+          outputs=nav_outputs,
+      )
 
     # 4. Hideable Filters Sidebar Toggle
     def _toggle_filters_sidebar(is_open: bool) -> Tuple[bool, Any, Any]:
