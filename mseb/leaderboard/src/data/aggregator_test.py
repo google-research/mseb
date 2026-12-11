@@ -907,8 +907,25 @@ class AggregatorTest(absltest.TestCase):
     text = about_tab.render_about_markdown(
         {"total_types": 6, "total_tasks": 293, "total_langs": 38}
     )
-    self.assertIn("6 active task families, 293 evaluation datasets", text)
+    self.assertIn(
+        "6 active task families, 293 evaluation datasets, and 38 language"
+        " locales",
+        text,
+    )
     self.assertNotIn("330+", text)
+    self.assertIn("This is a preview of the MSEB Leaderboard.", text)
+    self.assertNotIn("__INTERNAL_", text)
+
+  @absltest.skipUnless(_HAS_GRADIO, "gradio not installed")
+  def test_about_markdown_lists_internal_only_datasets(self):
+    about_tab = importlib.import_module("src.ui.tabs.about_tab")
+    with mock.patch.dict(
+        about_tab._INTERNAL_DATASETS, {"RETRIEVAL": "Example"}, clear=True
+    ):
+      text = about_tab.render_about_markdown()
+    self.assertEqual(text.count("**Internal-only datasets:**"), 1)
+    self.assertIn("- **Internal-only datasets:** Example.", text)
+    self.assertNotIn("__INTERNAL_", text)
 
   def test_model_json_metadata_flows_to_models_catalog(self):
     with tempfile.TemporaryDirectory() as tmpdir:

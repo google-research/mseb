@@ -38,7 +38,8 @@ def render_brand_html() -> str:
   return """
     <div class="mseb-brand-wrap">
         <span class="mseb-brand-badge">M</span>
-        <span class="mseb-brand-name">MSEB</span>
+        <span class="mseb-brand-name">MSEB
+          <span class="mseb-brand-preview">Preview</span></span>
     </div>
     """
 

@@ -216,6 +216,13 @@ gradio-app {
     letter-spacing: -0.02em;
 }
 
+.mseb-brand-preview {
+    font-size: 0.95rem;
+    font-style: italic;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
 .mseb-nav-btn button,
 button.mseb-nav-btn {
     background: transparent !important;
