@@ -1,6 +1,6 @@
 {
   "name": "amazon-nova-2-multimodal-embeddings",
-  "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/nova-embed.html",
+  "url": "https://docs.aws.amazon.com/nova/latest/userguide/nova-embeddings.html",
   "org": "Amazon",
   "model_type": "Embedding",
   "open_weights": false,

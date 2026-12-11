@@ -56,7 +56,7 @@ _ELEVENLABS_SCRIBE_V2_VERBATIM_KWARGS = dict(
 )
 
 _NOVA_MME_MODEL_NAME = "bedrock/amazon.nova-2-multimodal-embeddings-v1:0"
-_NOVA_MME_URL = "https://docs.aws.amazon.com/bedrock/latest/userguide/nova-embed.html"
+_NOVA_MME_URL = "https://docs.aws.amazon.com/nova/latest/userguide/nova-embeddings.html"
 _NOVA_MME_BASE_MODEL = "amazon-nova-2-multimodal-embeddings"
 _NOVA_DEFAULT_AWS_REGION = "us-east-1"
 _NOVA_MIN_AUDIO_LENGTH_SEC = 1.0
