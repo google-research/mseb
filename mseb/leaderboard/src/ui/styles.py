@@ -1128,6 +1128,37 @@ button.toggle-all-btn {
     overflow: hidden !important;
 }
 
+/* Always-visible table scrollbars. ChromeOS (and Android, or macOS with "show
+   scroll bars when scrolling") draw overlay scrollbars that stay hidden until
+   the table is scrolled, so mouse users had no scrollbar to grab. Gradio sets
+   `scrollbar-width: thin` and `scrollbar-color` on the table, which keep
+   overlay mode and override ::-webkit-scrollbar, so reset them to auto: Chrome
+   always draws ::-webkit-scrollbar-styled scrollbars as classic scrollbars. */
+.leaderboard-table table {
+    scrollbar-width: auto !important;
+    scrollbar-color: auto !important;
+}
+
+.leaderboard-table table::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+.leaderboard-table table::-webkit-scrollbar-track,
+.leaderboard-table table::-webkit-scrollbar-corner {
+    background: var(--bg-subtle);
+}
+
+.leaderboard-table table::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border: 2px solid var(--bg-subtle);
+    border-radius: 5px;
+}
+
+.leaderboard-table table::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+}
+
 .leaderboard-table table {
     width: 100% !important;
     border-collapse: separate !important;
@@ -1135,11 +1166,15 @@ button.toggle-all-btn {
     font-size: 0.88rem;
 }
 
-/* Fill the vertical room below the sticky top bar instead of a fixed cap,
-   so a short table never scrolls internally while space is left below. */
+/* Cap the table to the viewport space below its top edge so its bottom edge
+   (and horizontal scrollbar) is on screen on load. Head JS sets
+   --mseb-table-max from the table's current position and updates it as the
+   page scrolls, so the table grows until it fills the space below the sticky
+   top bar. The fallback applies before the JS runs. */
 .leaderboard-table svelte-virtual-table-viewport table {
-    max-height: max(
-        420px, calc(100vh - var(--mseb-sticky-top, 4.5rem) - 1.5rem)
+    max-height: var(
+        --mseb-table-max,
+        max(420px, calc(100vh - var(--mseb-sticky-top, 4.5rem) - 1.5rem))
     ) !important;
 }
 

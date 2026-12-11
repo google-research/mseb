@@ -506,6 +506,110 @@ def create_app(
         window.addEventListener('load', start);
     })();
 
+    // Fit each visible leaderboard table into the viewport space below its top
+    // edge (or below the sticky top bar once scrolled past it), so its bottom
+    // edge and horizontal scrollbar are on screen. Recomputed on scroll,
+    // resize, and DOM changes (tab switches, filter updates).
+    (function() {
+        const MIN_PX = 240;
+        const GAP_PX = 12;
+        let scheduled = false;
+        function fitTables() {
+            scheduled = false;
+            const bar = document.querySelector('.mseb-topbar');
+            const barBottom = (bar && getComputedStyle(bar).position === 'sticky')
+                ? bar.getBoundingClientRect().bottom : 0;
+            document.querySelectorAll('.leaderboard-table').forEach((t) => {
+                if (!t.offsetParent) return;
+                const top = Math.max(t.getBoundingClientRect().top, barBottom);
+                const px = Math.max(
+                    MIN_PX, Math.floor(window.innerHeight - top - GAP_PX)
+                );
+                const val = px + 'px';
+                if (t.style.getPropertyValue('--mseb-table-max') !== val) {
+                    t.style.setProperty('--mseb-table-max', val);
+                }
+                // Reserve the table's full (scrolled-to-top-bar) height below
+                // it while it is capped, so the page can scroll freely and the
+                // table grows into that space. The reserved space is always
+                // below the fold. Short tables that fit need no reserve.
+                const sc = t.querySelector('svelte-virtual-table-viewport table');
+                let reserve = '';
+                if (sc) {
+                    // Natural (uncapped) table height: rows plus the
+                    // horizontal scrollbar. scrollHeight equals it whether or
+                    // not the table currently overflows, so the reserve does
+                    // not jump when the cap passes it.
+                    const content = sc.scrollHeight
+                        + (sc.offsetHeight - sc.clientHeight);
+                    if (content > px + 1) {
+                        const full = Math.floor(
+                            window.innerHeight - barBottom - GAP_PX
+                        );
+                        // Space above the scroller inside the table block;
+                        // not offsetHeight, which already includes the reserve.
+                        const chrome = sc.getBoundingClientRect().top
+                            - t.getBoundingClientRect().top + 16;
+                        // Never reserve more than the table can grow into.
+                        const grow = Math.min(Math.max(px, full), content);
+                        reserve = Math.ceil(grow + chrome) + 'px';
+                    }
+                }
+                if (t.style.minHeight !== reserve) t.style.minHeight = reserve;
+            });
+        }
+        function schedule() {
+            if (scheduled) return;
+            scheduled = true;
+            requestAnimationFrame(fitTables);
+        }
+        // Resizes and zoom changes move the table and the scroll position over
+        // several frames (reflow, scroll anchoring, Gradio re-measuring), so a
+        // single pass can read an intermediate layout. Re-fit until it settles.
+        let settleTimers = [];
+        function scheduleSettled() {
+            schedule();
+            settleTimers.forEach(clearTimeout);
+            settleTimers = [100, 300, 700].map((ms) => setTimeout(schedule, ms));
+        }
+        function watchZoom() {
+            // Fires when devicePixelRatio changes (browser zoom, moving the
+            // window to another display); re-arm for the new ratio.
+            const mq = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+            mq.addEventListener('change', () => {
+                scheduleSettled();
+                watchZoom();
+            }, {once: true});
+        }
+        window.addEventListener('scroll', schedule, {passive: true});
+        window.addEventListener('resize', scheduleSettled);
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', scheduleSettled);
+        }
+        watchZoom();
+        window.addEventListener('load', () => {
+            scheduleSettled();
+            // Layout changes without DOM changes (hero reflow, top bar wrap).
+            new ResizeObserver(schedule).observe(document.documentElement);
+            // Gradio shows tabs and views by toggling style/class, not by
+            // adding nodes; a table's size changes from 0 when it appears.
+            const tableObserver = new ResizeObserver(schedule);
+            const observed = new WeakSet();
+            const observeTables = () => {
+                document.querySelectorAll('.leaderboard-table').forEach((t) => {
+                    if (observed.has(t)) return;
+                    observed.add(t);
+                    tableObserver.observe(t);
+                });
+            };
+            observeTables();
+            new MutationObserver(() => {
+                observeTables();
+                schedule();
+            }).observe(document.body, {childList: true, subtree: true});
+        });
+    })();
+
     // On narrow windows the expanded Filters pane stacks above the table, so
     // start collapsed there (clicking keeps the server-side state in sync).
     (function() {
