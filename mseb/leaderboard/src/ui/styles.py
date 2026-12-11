@@ -251,6 +251,7 @@ button.mseb-nav-active {
 
 .mseb-ext-links {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.45rem;
 }
@@ -827,15 +828,50 @@ button.mseb-compact-btn.mseb-pane-toggle {
     max-width: 100% !important;
 }
 
-.filter-panel.mseb-csv-only-panel {
-    background: transparent !important;
-    border: none !important;
-    padding: 0 !important;
-    margin-bottom: 0.4rem !important;
+/* Download CSV floats at the right end of the benchmark tab strip, next to the
+   table it exports, without a row of its own. Each tab renders its own button;
+   only the active tab's is visible. */
+.tab-buttons.tabs {
+    position: relative !important;
 }
 
-.mseb-csv-only-panel .column-selector-header {
-    justify-content: flex-end !important;
+.tab-buttons .tabitem,
+.tab-buttons .tabitem > .column {
+    position: static !important;
+}
+
+.mseb-csv-float {
+    position: absolute !important;
+    top: 0.15rem !important;
+    right: 0 !important;
+    z-index: 5 !important;
+    width: auto !important;
+    min-width: 0 !important;
+    height: 1.7rem !important;
+    min-height: 0 !important;
+    padding: 0 0.6rem !important;
+    line-height: 1 !important;
+    font-size: 0.78rem !important;
+    font-weight: 600 !important;
+    color: var(--text-muted) !important;
+    background: var(--bg-card) !important;
+    border: 1px solid var(--border-color) !important;
+    box-shadow: none !important;
+}
+
+.mseb-csv-float:hover {
+    color: var(--link-color) !important;
+    border-color: var(--primary-border-strong) !important;
+}
+
+.mseb-tab-intro {
+    margin: 0.25rem 0 0 0 !important;
+}
+
+/* Reserve room for the CSV button so Gradio moves tabs into its overflow
+   menu before they collide with it. */
+.tab-buttons > .tab-wrapper {
+    padding-right: 5.25rem !important;
 }
 
 .mseb-search-download-row {
@@ -899,14 +935,6 @@ button.mseb-compact-btn.mseb-pane-toggle {
     width: auto !important;
     min-width: max-content !important;
     padding: 0 !important;
-}
-
-/* Download CSV sits at the far right of the column/subset selector header. */
-.column-selector-header > .mseb-csv-btn,
-.column-selector-header > div:has(> .mseb-csv-btn) {
-    margin-left: auto !important;
-    flex: 0 0 auto !important;
-    width: auto !important;
 }
 
 .selector-label {
@@ -1153,6 +1181,25 @@ button.toggle-all-btn {
 .leaderboard-table th:nth-child(3),
 .leaderboard-table td:nth-child(3) {
     text-align: left !important;
+}
+
+/* Center headers over centered values (Rank, task / dataset score columns)
+   on ranked tables only; Models and Tasks keep text columns left-aligned.
+   Gradio lays header content out with flexbox, so text-align alone leaves the
+   label left-justified; the cell menu button stays at the right edge. */
+.mseb-ranked-table th:not(:nth-child(2)):not(:nth-child(3)) .cell-wrap {
+    justify-content: center !important;
+}
+
+.mseb-ranked-table th:not(:nth-child(2)):not(:nth-child(3)) .header-content {
+    flex: 1 1 auto !important;
+    justify-content: center !important;
+}
+
+.mseb-ranked-table th:not(:nth-child(2)):not(:nth-child(3)) .header-button,
+.mseb-ranked-table th:not(:nth-child(2)):not(:nth-child(3)) .header-button span {
+    justify-content: center !important;
+    text-align: center !important;
 }
 
 .leaderboard-table td {
@@ -1783,20 +1830,104 @@ button.mseb-dp-close-btn:hover {
     padding: 0.45rem 0;
 }
 
-@media (max-width: 1080px) {
-    .gradio-container {
-        padding: 0.35rem 1rem !important;
+"""
+
+# Viewport-dependent layout, injected through `gr.Blocks(head=...)` rather than
+# CUSTOM_CSS: Gradio prefixes every custom-CSS selector inside @media with
+# `.gradio-container... .contain`, so media rules there never match the outer
+# containers. `:root` / `#id` selectors keep these above Gradio's specificity.
+HEAD_CSS = """
+@media (max-width: 1439px) {
+    /* Details opens as an overlay so it never squeezes the table. */
+    #mseb-detail-pane {
+        position: fixed !important;
+        top: var(--mseb-sticky-top, 4.5rem) !important;
+        right: 0.75rem !important;
+        bottom: 0.75rem !important;
+        left: auto !important;
+        height: auto !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        width: min(var(--mseb-detail-w, 440px), calc(100vw - 1.5rem)) !important;
+        min-width: 0 !important;
+        max-width: none !important;
+        /* Abspos alignment (align-self: flex-start, inherited from the
+           in-flow rule) would otherwise pin tall content to y=0. */
+        align-self: auto !important;
+        max-height: calc(100vh - var(--mseb-sticky-top, 4.5rem) - 0.75rem) !important;
+        flex: none !important;
+        z-index: 1001 !important;
+        overflow-y: auto !important;
+        box-shadow: 0 12px 32px rgba(15, 23, 42, 0.28) !important;
     }
-    .mseb-filters-sidebar,
-    .mseb-detail-pane {
+}
+@media (max-width: 1080px) {
+    :root .gradio-container.gradio-container {
+        padding: 0.35rem 0.5rem !important;
+    }
+    :root .gradio-container main.fillable {
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+    }
+    :root .gradio-container .contain .mseb-workspace-row.mseb-workspace-row {
+        flex-wrap: wrap !important;
+    }
+    /* Collapsed Filters button takes its own row above the table. */
+    :root .gradio-container .contain .mseb-filters-rail.mseb-filters-rail {
+        position: static !important;
+        flex: 1 1 100% !important;
+        width: 100% !important;
+    }
+    :root .gradio-container .contain .mseb-main-col.mseb-main-col {
+        flex: 1 1 100% !important;
+        min-width: 0 !important;
+    }
+    :root .gradio-container .contain .mseb-hero-card.mseb-hero-card {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+    :root .gradio-container .contain .mseb-hero-kpis.mseb-hero-kpis {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+    /* The tab strip overflows into a "..." menu on narrow windows, so the
+       CSV button drops into the flow, right-aligned above the table. */
+    :root .gradio-container .contain .mseb-csv-float.mseb-csv-float {
+        position: static !important;
+        align-self: flex-end !important;
+    }
+    /* No floating CSV button to make room for in the tab strip. */
+    :root .gradio-container .contain .tab-buttons > .tab-wrapper.tab-wrapper {
+        padding-right: 0 !important;
+    }
+    :root .gradio-container .contain .mseb-filters-sidebar.mseb-filters-sidebar {
         position: static !important;
         max-height: none !important;
-        overflow-x: visible !important;
-        overflow-y: visible !important;
         flex: 1 1 100% !important;
         width: 100% !important;
         max-width: 100% !important;
         min-width: 0 !important;
+    }
+}
+@media (max-width: 720px) {
+    /* A wrapped top bar is tall on phones; let it scroll away. */
+    :root .gradio-container .contain .mseb-topbar.mseb-topbar {
+        position: static !important;
+    }
+    /* Let the external links wrap instead of running off-screen. */
+    :root .gradio-container .contain .mseb-topbar > div:has(.mseb-ext-links) {
+        flex: 1 1 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+    }
+    /* Pinned Rank + Model would leave ~120px for scores on a phone. */
+    :root .gradio-container .contain .leaderboard-table .pinned-column.pinned-column {
+        position: static !important;
+    }
+    #mseb-detail-pane {
+        top: 0.75rem !important;
+        left: 0.5rem !important;
+        right: 0.5rem !important;
+        width: auto !important;
+        max-height: calc(100vh - 1.5rem) !important;
     }
 }
 """

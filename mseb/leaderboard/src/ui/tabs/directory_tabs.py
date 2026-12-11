@@ -133,7 +133,9 @@ def create_models_view(
       ),
       visible=initial_models_df.empty,
   )
-  table = create_leaderboard_table(initial_models_df, MODELS_HEADER_LABELS)
+  table = create_leaderboard_table(
+      initial_models_df, MODELS_HEADER_LABELS, pinned_columns=1
+  )
 
   if name_filter_box is None:
     name_filter_box = gr.Textbox(value="", visible=False)
@@ -176,7 +178,7 @@ def create_tasks_view(initial_tasks_df: pd.DataFrame) -> Dict[str, Any]:
       ),
       visible=initial_tasks_df.empty,
   )
-  table = create_leaderboard_table(initial_tasks_df)
+  table = create_leaderboard_table(initial_tasks_df, pinned_columns=1)
 
   search_box.input(
       fn=render_tasks_view,

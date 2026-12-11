@@ -26,6 +26,7 @@ from src.data.aggregator import filter_leaderboard_df
 from src.data.models import LeaderboardData
 from src.ui.components import build_display_meta
 from src.ui.components import create_column_selector
+from src.ui.components import create_csv_download_button
 from src.ui.components import create_leaderboard_table
 from src.ui.components import resolve_selection_toggle_label
 from src.ui.components import table_payload
@@ -92,16 +93,12 @@ def create_overall_tab(
       resolved_initial_cols = list(task_column_choices)
 
   with gr.TabItem("Overall", id="tab-overall") as tab:
+    # The tab label already names the view, so no heading here.
     gr.Markdown(
-        """
-            ## Overall MSEB Leaderboard
-            Models are ranked by their **Average ↑** score — the macro-average
-            of normalized task scores (scaled to 0–100 where higher is better).
-            Header arrows show which direction is better (↑ higher, ↓ lower).
-            Choose visible task columns, filter models by name, and refine
-            scope from the **Filters** pane.
-            """,
-        elem_classes=["markdown-text"],
+        "Models are ranked by **Average ↑**, the macro-average of normalized"
+        " task scores (0–100, higher is better). Header arrows show which"
+        " direction is better (↑ higher, ↓ lower).",
+        elem_classes=["markdown-text", "mseb-tab-intro"],
     )
 
     base_df_state = gr.State(value=base_initial)
@@ -139,14 +136,10 @@ def create_overall_tab(
       search_box = gr.Textbox(value="", visible=False)
 
     selector_in_tab = column_selector is None
-    panel_classes = ["filter-panel"]
-    if not selector_in_tab:
-      # Only the Download CSV button remains here: no card, right-aligned.
-      panel_classes.append("mseb-csv-only-panel")
-    with gr.Row(elem_classes=panel_classes):
-      with gr.Column():
-        with gr.Row(elem_classes=["column-selector-header"]):
-          if selector_in_tab:
+    if selector_in_tab:
+      with gr.Row(elem_classes=["filter-panel"]):
+        with gr.Column():
+          with gr.Row(elem_classes=["column-selector-header"]):
             gr.Markdown(
                 "**Visible Task Columns:**", elem_classes=["selector-label"]
             )
@@ -160,22 +153,6 @@ def create_overall_tab(
                 min_width=64,
                 elem_classes=["toggle-all-btn", "mseb-compact-btn"],
             )
-          else:
-            toggle_btn = column_toggle_btn
-          csv_download_btn = gr.DownloadButton(
-              label="📥 Download CSV",
-              value=write_summary_csv(
-                  build_csv_export_df(
-                      base_initial, initial_display_df.columns, initial_labels
-                  ),
-                  prefix="mseb_overall_",
-              ),
-              size="sm",
-              variant="secondary",
-              scale=0,
-              elem_classes=["mseb-compact-btn", "mseb-csv-btn"],
-          )
-        if selector_in_tab:
           col_selector = create_column_selector(
               choices=resolved_initial_cols,
               default_selected=resolved_initial_cols,
@@ -183,8 +160,9 @@ def create_overall_tab(
               show_label=False,
               elem_id="mseb-ov-cols",
           )
-        else:
-          col_selector = column_selector
+    else:
+      toggle_btn = column_toggle_btn
+      col_selector = column_selector
 
     if base_initial.empty:
       empty_html = (
@@ -199,12 +177,24 @@ def create_overall_tab(
         visible=base_initial.empty,
     )
 
-    table = create_leaderboard_table(initial_display_df, initial_labels)
+    csv_download_btn = create_csv_download_button(
+        write_summary_csv(
+            build_csv_export_df(
+                base_initial, initial_display_df.columns, initial_labels
+            ),
+            prefix="mseb_overall_",
+        )
+    )
+    table = create_leaderboard_table(
+        initial_display_df, initial_labels, ranked=True
+    )
 
     def _empty_view() -> Tuple[Any, Any, str, Dict[str, Any]]:
       empty_df = pd.DataFrame(columns=["Rank", "Model", "Tags", "Average ⬆️"])
       return (
-          gr.update(**table_payload(empty_df)),
+          gr.update(
+              **table_payload(empty_df, score_header_labels(empty_df.columns))
+          ),
           _empty_notice_html(True),
           write_summary_csv(empty_df, prefix="mseb_overall_"),
           {

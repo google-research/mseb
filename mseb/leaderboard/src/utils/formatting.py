@@ -299,6 +299,10 @@ def score_header_labels(
   return labels
 
 
+# Integer-valued count columns, displayed without decimals.
+_COUNT_COLUMNS = frozenset({"Rank", "Datasets", "Models Evaluated"})
+
+
 def _numeric_cols(df: pd.DataFrame) -> List[str]:
   return [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
 
@@ -330,13 +334,20 @@ def build_table_value(
   if out.empty:
     return out
   numeric = _numeric_cols(out)
+  # Counts (Rank, Datasets, Models Evaluated) are integers: no decimals. Match
+  # by name too, since a count column with missing values becomes float.
+  integer = {
+      c
+      for c in numeric
+      if pd.api.types.is_integer_dtype(out[c]) or c in _COUNT_COLUMNS
+  }
   for col in numeric:
     if out[col].isna().any():
       out[col] = out[col].astype(object).where(out[col].notna(), None)
   formatters = {
       c: (
           (lambda v: format_score(v, precision=0))
-          if c == "Rank"
+          if c in integer
           else (lambda v: format_score(v, precision=2))
       )
       for c in numeric

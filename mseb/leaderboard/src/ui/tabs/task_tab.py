@@ -31,6 +31,7 @@ from src.data.aggregator import filter_leaderboard_df
 from src.data.models import LeaderboardData
 from src.ui.components import build_display_meta
 from src.ui.components import create_column_selector
+from src.ui.components import create_csv_download_button
 from src.ui.components import create_leaderboard_table
 from src.ui.components import render_task_header_html
 from src.ui.components import resolve_selection_toggle_label
@@ -58,9 +59,26 @@ def create_task_tab(
     *,
     initial_task_df: Optional[pd.DataFrame] = None,
     search_box: Optional[gr.Textbox] = None,
+    column_selector: Optional[gr.CheckboxGroup] = None,
+    column_toggle_btn: Optional[gr.Button] = None,
     return_handles: bool = False,
 ) -> Any:
-  """Constructs a dedicated tab for an individual MSEB task."""
+  """Constructs a dedicated tab for an individual MSEB task.
+
+  Args:
+    task_key: Task key, e.g. "transcription".
+    data: Loaded leaderboard data.
+    initial_task_df: Initial (filtered) task frame.
+    search_box: Shared Model Name filter rendered elsewhere (e.g. sidebar).
+    column_selector: Task subsets checkbox group rendered elsewhere (the Filters
+      pane); created inside the tab when None.
+    column_toggle_btn: Clear / All button for ``column_selector``; required when
+      ``column_selector`` is given.
+    return_handles: Return component handles instead of the TabItem.
+
+  Returns:
+    The TabItem, or a dict of handles when ``return_handles`` is True.
+  """
   task_key_clean = task_key.lower().strip()
   task_spec = MSEB_TASKS.get(
       task_key_clean,
@@ -136,55 +154,61 @@ def create_task_tab(
       # Standalone use (e.g. tests): a hidden, always-empty model filter.
       search_box = gr.Textbox(value="", visible=False)
 
-    with gr.Row(elem_classes=["filter-panel"]):
-      with gr.Column():
-        with gr.Row(elem_classes=["column-selector-header"]):
-          gr.Markdown(
-              "**Select Task subsets:**",
-              elem_classes=["selector-label"],
+    selector_in_tab = column_selector is None
+    csv_value = write_summary_csv(
+        build_csv_export_df(
+            raw_task_df,
+            initial_display_df.columns,
+            score_header_labels(initial_display_df.columns, task_key_clean),
+        ),
+        prefix=csv_prefix,
+    )
+    if selector_in_tab:
+      with gr.Row(elem_classes=["filter-panel"]):
+        with gr.Column():
+          with gr.Row(elem_classes=["column-selector-header"]):
+            gr.Markdown(
+                "**Select Task subsets:**",
+                elem_classes=["selector-label"],
+            )
+            toggle_btn = gr.Button(
+                resolve_selection_toggle_label(
+                    initial_subsets, initial_subsets
+                ),
+                size="sm",
+                variant="secondary",
+                scale=0,
+                min_width=64,
+                elem_classes=["toggle-all-btn", "mseb-compact-btn"],
+            )
+          col_selector = create_column_selector(
+              choices=initial_subsets,
+              default_selected=initial_subsets,
+              label="Select Task subsets:",
+              show_label=False,
+              elem_id=f"mseb-task-subsets-{task_key_clean}",
           )
-          toggle_btn = gr.Button(
-              resolve_selection_toggle_label(initial_subsets, initial_subsets),
-              size="sm",
-              variant="secondary",
-              scale=0,
-              min_width=64,
-              elem_classes=["toggle-all-btn", "mseb-compact-btn"],
-          )
-          csv_download_btn = gr.DownloadButton(
-              label="📥 Download CSV",
-              value=write_summary_csv(
-                  build_csv_export_df(
-                      raw_task_df,
-                      initial_display_df.columns,
-                      score_header_labels(
-                          initial_display_df.columns, task_key_clean
-                      ),
-                  ),
-                  prefix=csv_prefix,
-              ),
-              size="sm",
-              variant="secondary",
-              scale=0,
-              elem_classes=["mseb-compact-btn", "mseb-csv-btn"],
-          )
-        col_selector = create_column_selector(
-            choices=initial_subsets,
-            default_selected=initial_subsets,
-            label="Select Task subsets:",
-            show_label=False,
-            elem_id=f"mseb-task-subsets-{task_key_clean}",
-        )
+    else:
+      col_selector = column_selector
+      toggle_btn = column_toggle_btn
+
+    csv_download_btn = create_csv_download_button(csv_value)
 
     table = create_leaderboard_table(
         initial_display_df,
         score_header_labels(initial_display_df.columns, task_key_clean),
+        ranked=True,
     )
 
     def _empty_view() -> Tuple[Any, Any, str, Dict[str, Any]]:
       empty_df = pd.DataFrame(columns=["Rank", "Model", "Tags", "Task Average"])
       return (
-          gr.update(**table_payload(empty_df)),
+          gr.update(
+              **table_payload(
+                  empty_df,
+                  score_header_labels(empty_df.columns, task_key_clean),
+              )
+          ),
           gr.update(visible=True),
           write_summary_csv(empty_df, prefix=csv_prefix),
           {

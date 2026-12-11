@@ -31,6 +31,7 @@ import gradio as gr
 from src.config import classify_task_facets
 from src.config import DOMAIN_OPTIONS
 from src.config import DURATION_TYPE_OPTIONS
+from src.config import get_available_task_subsets
 from src.config import get_language_group
 from src.config import get_model_facet_info
 from src.config import get_task_subset
@@ -55,11 +56,13 @@ from src.ui.components import extract_choice_values
 from src.ui.components import render_brand_html
 from src.ui.components import render_hero_card_html
 from src.ui.components import render_topbar_links_html
+from src.ui.components import reset_sync_preferences
 from src.ui.components import resolve_selection_toggle_label
 from src.ui.detail_pane import build_overall_cell_detail
 from src.ui.detail_pane import build_task_cell_detail
 from src.ui.detail_pane import resolve_selected_row_idx
 from src.ui.styles import CUSTOM_CSS
+from src.ui.styles import HEAD_CSS
 from src.ui.tabs.directory_tabs import create_home_view
 from src.ui.tabs.directory_tabs import create_models_view
 from src.ui.tabs.directory_tabs import create_tasks_view
@@ -67,6 +70,7 @@ from src.ui.tabs.directory_tabs import render_models_view
 from src.ui.tabs.directory_tabs import render_tasks_view
 from src.ui.tabs.overall_tab import create_overall_tab
 from src.ui.tabs.task_tab import create_task_tab
+from src.ui.tabs.task_tab import extract_dataset_cols
 
 os.environ["GRADIO_ANALYTICS_ENABLED"] = "False"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
@@ -369,8 +373,23 @@ def create_app(
       ],
   )
 
-  head_js = """
+  head_js = f"<style>{HEAD_CSS}</style>" + """
     <script>
+    // Gradio focuses the table wrapper on cell click without preventScroll;
+    // the wrapper is taller than the viewport, so the page jumped to its top.
+    (function() {
+        const origFocus = HTMLElement.prototype.focus;
+        HTMLElement.prototype.focus = function(opts) {
+            if (this.classList && this.classList.contains('table-wrap') &&
+                this.closest('.leaderboard-table')) {
+                return origFocus.call(
+                    this, Object.assign({}, opts, {preventScroll: true})
+                );
+            }
+            return origFocus.call(this, opts);
+        };
+    })();
+
     // Allow native browser right-click context menu inside tables and links
     window.addEventListener('contextmenu', function(e) {
         if (e.target && (e.target.closest('.leaderboard-table') || e.target.closest('table') || e.target.closest('td') || e.target.closest('th') || e.target.closest('a'))) {
@@ -485,6 +504,21 @@ def create_app(
             new ResizeObserver(syncStickyTop).observe(bar);
         }
         window.addEventListener('load', start);
+    })();
+
+    // On narrow windows the expanded Filters pane stacks above the table, so
+    // start collapsed there (clicking keeps the server-side state in sync).
+    (function() {
+        function collapseOnNarrow(tries) {
+            if (window.innerWidth > 1080) return;
+            const btn = document.getElementById('mseb-hide-filters-btn');
+            if (!btn) {
+                if (tries < 40) setTimeout(() => collapseOnNarrow(tries + 1), 250);
+                return;
+            }
+            if (btn.offsetParent !== null) btn.click();
+        }
+        window.addEventListener('load', () => collapseOnNarrow(0));
     })();
 
     // Drag the inner edge of the Filters (left) or Details (right) pane to
@@ -674,6 +708,37 @@ def create_app(
               interactive=True,
           )
           ov_col_selector.unrender()
+          # Inactive tasks without results (e.g. Segmentation) get no tab.
+          tab_task_keys = [
+              t
+              for t in ORDERED_TASK_KEYS
+              if MSEB_TASKS[t].is_active or total_ds_by_task.get(t)
+          ]
+          # Each task tab's subset selector is also rendered in the Filters
+          # pane (shown only while that tab is active).
+          task_subset_controls: Dict[str, Tuple[Any, Any]] = {}
+          for task_key in tab_task_keys:
+            subsets = get_available_task_subsets(
+                task_key,
+                extract_dataset_cols(initial_views["task_dfs"].get(task_key)),
+            )
+            subset_toggle = gr.Button(
+                resolve_selection_toggle_label(subsets, subsets),
+                size="sm",
+                scale=0,
+                elem_classes=["mseb-compact-btn"],
+            )
+            subset_toggle.unrender()
+            subset_selector = gr.CheckboxGroup(
+                choices=subsets,
+                value=list(subsets),
+                show_label=False,
+                elem_id=f"mseb-task-subsets-{task_key}",
+                elem_classes=["mseb-pill-group"],
+                interactive=True,
+            )
+            subset_selector.unrender()
+            task_subset_controls[task_key] = (subset_selector, subset_toggle)
           with gr.Tabs(elem_classes=["tab-buttons"]) as benchmark_tabs:
             overall_handles = create_overall_tab(
                 data,
@@ -685,19 +750,16 @@ def create_app(
                 return_handles=True,
             )
             task_handles_list = []
-            # Inactive tasks without results (e.g. Segmentation) get no tab.
-            tab_task_keys = [
-                t
-                for t in ORDERED_TASK_KEYS
-                if MSEB_TASKS[t].is_active or total_ds_by_task.get(t)
-            ]
             for task_key in tab_task_keys:
+              subset_selector, subset_toggle = task_subset_controls[task_key]
               task_handles_list.append(
                   create_task_tab(
                       task_key,
                       data,
                       initial_task_df=initial_views["task_dfs"].get(task_key),
                       search_box=model_search_box,
+                      column_selector=subset_selector,
+                      column_toggle_btn=subset_toggle,
                       return_handles=True,
                   )
               )
@@ -749,7 +811,11 @@ def create_app(
               "↺ Reset", size="sm", scale=0, elem_classes=["mseb-compact-btn"]
           )
           hide_sidebar_btn = gr.Button(
-              "◂ Hide", size="sm", scale=0, elem_classes=["mseb-compact-btn"]
+              "◂ Hide",
+              size="sm",
+              scale=0,
+              elem_id="mseb-hide-filters-btn",
+              elem_classes=["mseb-compact-btn"],
           )
 
         # Group 1: Model Filters
@@ -843,8 +909,11 @@ def create_app(
           with gr.Column(
               visible=True, elem_classes=["mseb-filter-group-body"]
           ) as task_filters_body:
-            # Visible Task Columns (Overall table columns / average scope)
-            with gr.Column(elem_classes=["mseb-subfilter-card"]):
+            # Visible Task Columns (Overall table columns / average scope);
+            # shown while the Overall tab is active.
+            with gr.Column(
+                elem_classes=["mseb-subfilter-card"]
+            ) as ov_cols_card:
               with gr.Row(elem_classes=["mseb-subfilter-header"]):
                 gr.HTML(
                     '<span class="mseb-subfilter-label">Visible Task'
@@ -852,6 +921,22 @@ def create_app(
                 )
                 ov_col_toggle_btn.render()
               ov_col_selector.render()
+            # Task subsets for the active task tab.
+            task_subset_cards = []
+            for task_key in tab_task_keys:
+              subset_selector, subset_toggle = task_subset_controls[task_key]
+              with gr.Column(
+                  visible=False, elem_classes=["mseb-subfilter-card"]
+              ) as subset_card:
+                with gr.Row(elem_classes=["mseb-subfilter-header"]):
+                  gr.HTML(
+                      '<span class="mseb-subfilter-label">'
+                      f"{html.escape(MSEB_TASKS[task_key].display_name)}"
+                      " Subsets</span>"
+                  )
+                  subset_toggle.render()
+                subset_selector.render()
+              task_subset_cards.append(subset_card)
             # Visibility (shown when internal records are present)
             with gr.Column(
                 visible=bool(choices["visibilities"]),
@@ -1727,14 +1812,19 @@ def create_app(
         list(all_visibilities),
     )
 
+    task_subset_states = [th["user_subsets_state"] for th in task_handles_list]
+
     def _reset_all(*rest_args: Any) -> Tuple[Any, ...]:
-      # rest_args = (model_search, ov_user_cols, ...): clear the model name
-      # filter and the user's Overall column preference.
-      rest_list = list(rest_args)
-      rest_list[0] = ""
-      rest_list[1] = None
+      rest_list = reset_sync_preferences(*rest_args)
       synced = _apply_all_filters(*_filter_defaults, *rest_list)
-      return (*_filter_defaults, list(all_lang_groups), None, "", *synced)
+      return (
+          *_filter_defaults,
+          list(all_lang_groups),
+          None,
+          "",
+          *([None] * len(task_subset_states)),
+          *synced,
+      )
 
     reset_filters_btn.click(
         fn=_reset_all,
@@ -1744,6 +1834,7 @@ def create_app(
             prev_lang_groups_state,
             overall_handles["user_cols_state"],
             model_search_box,
+            *task_subset_states,
             *sync_outputs,
         ],
     )
@@ -1784,6 +1875,20 @@ def create_app(
 
     # 6. Rightmost Detailed Result Pane (Cell Click Handlers + Close Button)
     models_by_id = {m.entry_id: m for m in data.models}
+
+    # Show only the active benchmark tab's column / subset card in Filters.
+    def _show_tab_selector(evt: gr.SelectData) -> Tuple[Any, ...]:
+      active = evt.index if isinstance(evt.index, int) else 0
+      return tuple(
+          gr.update(visible=(i == active))
+          for i in range(1 + len(task_subset_cards))
+      )
+
+    benchmark_tabs.select(
+        fn=_show_tab_selector,
+        inputs=[],
+        outputs=[ov_cols_card, *task_subset_cards],
+    )
 
     # Details describe one tab's cell; hide them when closed or the tab changes.
     for hide_trigger in (close_detail_btn.click, benchmark_tabs.select):

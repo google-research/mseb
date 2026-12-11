@@ -164,6 +164,39 @@ def extract_choice_values(choices: Sequence[Any]) -> List[Any]:
   return [c[1] if isinstance(c, (tuple, list)) else c for c in choices]
 
 
+def reset_sync_preferences(
+    model_search: str,
+    overall_user_cols: Optional[List[str]],
+    models_search: str,
+    tasks_search: str,
+    *task_user_subsets: Optional[List[str]],
+) -> List[Any]:
+  """Returns the filter-sync preference inputs as the Filters Reset sets them.
+
+  Clears the model name filter, the Overall column choice, and every task tab's
+  subset choice (None means "all subsets"), all of which live in the Filters
+  pane. The Models and Tasks directory searches sit outside it and are kept.
+
+  Args:
+    model_search: Model name filter text.
+    overall_user_cols: User's Overall column choice, or None for the default.
+    models_search: Models directory search text.
+    tasks_search: Tasks directory search text.
+    *task_user_subsets: Each task tab's subset choice, or None for the default.
+
+  Returns:
+    The arguments in the same order, with the Filters-pane preferences cleared.
+  """
+  del model_search, overall_user_cols  # Reset to defaults below.
+  return [
+      "",
+      None,
+      models_search,
+      tasks_search,
+      *([None] * len(task_user_subsets)),
+  ]
+
+
 def resolve_selection_toggle_label(
     selected: Optional[Sequence[Any]],
     choices: Sequence[Any],
@@ -315,15 +348,57 @@ def build_display_meta(
   }
 
 
+def create_csv_download_button(csv_path: str) -> gr.DownloadButton:
+  """Creates the compact Download CSV button for a leaderboard table.
+
+  CSS floats it at the right end of the benchmark tab strip, next to the
+  table it exports, so it takes no vertical space of its own.
+
+  Args:
+    csv_path: Path of the initial CSV export.
+
+  Returns:
+    The DownloadButton component.
+  """
+  return gr.DownloadButton(
+      label="⤓ CSV",
+      value=csv_path,
+      size="sm",
+      variant="secondary",
+      scale=0,
+      min_width=0,
+      elem_classes=["mseb-csv-float"],
+  )
+
+
 def create_leaderboard_table(
     df: pd.DataFrame,
     header_labels: Optional[Dict[str, str]] = None,
+    pinned_columns: int = 2,
+    ranked: bool = False,
 ) -> gr.DataFrame:
-  """Creates a Gradio DataFrame configured for tabular leaderboard presentation."""
+  """Creates a Gradio DataFrame configured for tabular leaderboard presentation.
+
+  Args:
+    df: Display frame.
+    header_labels: Optional internal column name -> header label mapping.
+    pinned_columns: Leading columns kept visible while the table scrolls
+      sideways (Rank and Model on leaderboards).
+    ranked: Whether this is a Rank / Model / Tags / scores leaderboard, whose
+      Rank and score headers are centered over their values.
+
+  Returns:
+    The configured DataFrame component.
+  """
   return gr.DataFrame(
       **table_payload(df, header_labels),
       interactive=False,
-      elem_classes=["leaderboard-table"],
+      pinned_columns=pinned_columns,
+      elem_classes=(
+          ["leaderboard-table", "mseb-ranked-table"]
+          if ranked
+          else ["leaderboard-table"]
+      ),
       # High cap so Gradio buffers enough rows; CSS bounds the visible height
       # to the viewport (see .leaderboard-table in styles.py).
       max_height=2400,

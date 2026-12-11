@@ -86,7 +86,10 @@ def _format_metric_value(val: Any, as_percent: bool) -> str:
     return "—" if val is None or isinstance(val, (int, float)) else str(val)
   if as_percent:
     return f"{fval * 100.0:.2f}%"
-  if abs(fval) >= 100 or fval == int(fval):
+  if fval == int(fval):
+    # Counts are integers; `:g` would print 1234567 as 1.23457e+06.
+    return str(int(fval))
+  if abs(fval) >= 100:
     return f"{fval:g}"
   return f"{fval:.5f}".rstrip("0").rstrip(".")
 

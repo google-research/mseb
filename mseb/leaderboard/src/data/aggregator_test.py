@@ -825,6 +825,34 @@ class AggregatorTest(absltest.TestCase):
     self.assertEqual(exported.iloc[0]["Model URL"], "https://example.com/gpt")
     self.assertTrue(pd.isna(exported.iloc[1]["Classification"]))
 
+  def test_table_value_shows_integer_counts_without_decimals(self):
+    catalog = pd.DataFrame({
+        "Model": ["a", "b"],
+        "Datasets": [33, 4],
+        "Overall Avg ⬆️": [12.5, float("nan")],
+    })
+    rendered = formatting.build_table_value(catalog).to_html()
+    self.assertIn(">33<", rendered)
+    self.assertNotIn("33.00", rendered)
+    self.assertIn(">12.50<", rendered)
+    self.assertIn(">—<", rendered)
+    # A count column with a missing value is float but still shows integers.
+    sparse = pd.DataFrame(
+        {"Task": ["x", "y"], "Models Evaluated": [4.0, float("nan")]}
+    )
+    rendered = formatting.build_table_value(sparse).to_html()
+    self.assertIn(">4<", rendered)
+    self.assertNotIn("4.00", rendered)
+
+  @absltest.skipUnless(_HAS_GRADIO, "gradio not installed")
+  def test_detail_pane_formats_integer_metrics_without_exponent(self):
+    detail_pane = importlib.import_module("src.ui.detail_pane")
+    fmt = detail_pane._format_metric_value  # pylint: disable=protected-access
+    self.assertEqual(fmt(1234567.0, False), "1234567")
+    self.assertEqual(fmt(42, False), "42")
+    self.assertEqual(fmt(123.456, False), "123.456")
+    self.assertEqual(fmt(0.12345, False), "0.12345")
+
   def test_tasks_catalog_links_dataset_when_reference_is_bibtex(self):
     tm = models.TaskMetadata.from_dict({
         "name": "FSD50KTestClassification",
@@ -1192,6 +1220,30 @@ class AggregatorTest(absltest.TestCase):
       ]
       self.assertLen(int_vis_groups, 1)
       self.assertTrue(int_vis_groups[0].parent.visible)
+
+  @absltest.skipUnless(_HAS_GRADIO, "gradio not installed")
+  def test_filters_reset_clears_task_subset_choices(self):
+    components = importlib.import_module("src.ui.components")
+    self.assertEqual(
+        components.reset_sync_preferences(
+            "gemini", ["Retrieval"], "gpt", "svq", ["SVQ"], [], None
+        ),
+        ["", None, "gpt", "svq", None, None, None],
+    )
+
+  @absltest.skipUnless(_HAS_GRADIO, "gradio not installed")
+  def test_ranked_tables_center_headers_and_responsive_css_in_head(self):
+    components = importlib.import_module("src.ui.components")
+    styles = importlib.import_module("src.ui.styles")
+    df = pd.DataFrame({"Rank": [1], "Model": ["m"], "Tags": [""]})
+    ranked = components.create_leaderboard_table(df, ranked=True)
+    directory = components.create_leaderboard_table(df, pinned_columns=1)
+    self.assertIn("mseb-ranked-table", ranked.elem_classes)
+    self.assertNotIn("mseb-ranked-table", directory.elem_classes)
+    # Gradio rewrites @media selectors in custom CSS so they never match;
+    # viewport rules belong in HEAD_CSS.
+    self.assertNotIn("@media", styles.CUSTOM_CSS)
+    self.assertIn("#mseb-detail-pane", styles.HEAD_CSS)
 
   @absltest.skipUnless(_HAS_GRADIO, "gradio not installed")
   def test_selection_toggle_three_states_and_collapsible_panes(self):
