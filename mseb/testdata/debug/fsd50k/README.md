@@ -1,6 +1,6 @@
 # FSD50K Debug Subset
 
-This directory contains a 4-example filtered subset of the **FSD50K** (`test` /
+This directory contains an 8-example filtered subset of the **FSD50K** (`test` /
 `eval`) dataset for MSEB debug task testing.
 
 ## License & Attribution
@@ -13,7 +13,7 @@ This directory contains a 4-example filtered subset of the **FSD50K** (`test` /
   https://doi.org/10.5281/zenodo.4060432), licensed under **Creative Commons
   Attribution 4.0 International (CC BY 4.0)**
   (https://creativecommons.org/licenses/by/4.0/). Changes made: filtered `eval`
-  split down to the 4 debug clips listed below and stored waveforms in Parquet
+  split down to the 8 debug clips listed below and stored waveforms in Parquet
   format.
 * **Audio Clips** (`waveform` column in `test.parquet`): Each Freesound clip is
   distributed under its uploader's permissive Creative Commons license as
@@ -29,4 +29,15 @@ This directory contains a 4-example filtered subset of the **FSD50K** (`test` /
     (https://freesound.org/s/329838/), **CC BY 3.0**
     (http://creativecommons.org/licenses/by/3.0/)
   * `1277` — *arpeggio.wav* by `plagasul` (https://freesound.org/s/1277/),
+    **CC BY 3.0** (http://creativecommons.org/licenses/by/3.0/)
+  * `340355` — *Medium-Sized Indoor Crowd Clapping (loop)* by `daehedon`
+    (https://freesound.org/s/340355/), **CC0 1.0 Universal**
+    (http://creativecommons.org/publicdomain/zero/1.0/)
+  * `417826` — *Witch Cackle* by `AntumDeluge`
+    (https://freesound.org/s/417826/), **CC0 1.0 Universal**
+    (http://creativecommons.org/publicdomain/zero/1.0/)
+  * `235579` — *electric guitar.wav* by `SkeetMasterFunk69`
+    (https://freesound.org/s/235579/), **CC0 1.0 Universal**
+    (http://creativecommons.org/publicdomain/zero/1.0/)
+  * `131199` — *Dog Bark* by `TheGertz` (https://freesound.org/s/131199/),
     **CC BY 3.0** (http://creativecommons.org/licenses/by/3.0/)
