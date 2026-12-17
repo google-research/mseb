@@ -44,6 +44,9 @@ jobs:
           - name: "Nemo"
             extras: "dev,nemo"
             marker: "nemo"
+            # Keep in sync with the `nemo` extra in pyproject.toml: NeMo still
+            # uses TorchScript, which PyTorch 2.16 removed.
+            torch: "torch<2.16"
 
     name: Pytest (${{ matrix.name }})
 
@@ -60,7 +63,7 @@ jobs:
 
     - run: pip --version
     # Pre-install cpu torch deps.
-    - run: pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+    - run: pip install "${{ matrix.torch || 'torch' }}" torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
 
     - name: Install dependencies for ${{ matrix.name }}
       run: pip install -e .[${{ matrix.extras }}]

@@ -74,6 +74,9 @@ litert = [
 ]
 nemo = [
     "nemo_toolkit[asr]>=2.0.0",
+    # NeMo still decorates functions with `@torch.jit.script` at import time;
+    # PyTorch 2.16 removed TorchScript. Drop once NeMo no longer needs it.
+    "torch<2.16",
 ]
 scann = [
     "scann>=1.4.2",
