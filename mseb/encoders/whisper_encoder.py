@@ -19,11 +19,11 @@ import types as py_types
 from typing import Callable, Mapping, Optional, Sequence
 
 from absl import logging
-from fvcore import nn
 from mseb import encoder
 from mseb import types
 import numpy as np
 import torch
+from torch.utils import flop_counter
 import whisper
 
 # Maps ISO 639-3 and legacy BCP-47 primary subtags used by MSEB datasets to
@@ -528,9 +528,14 @@ class PooledAudioEncoder(Whisper):
     assert isinstance(data, types.Sound)
     sound = encoder.resample_sound(data, whisper.audio.SAMPLE_RATE)
     if self._flops_cache is None:
+      assert self.model is not None
       mel, _ = self.get_mel_inputs(sound.waveform)  # pyrefly: ignore[bad-argument-type]
-      flop_analyzer = nn.FlopCountAnalysis(self.model.encoder, mel[:1])  # pyrefly: ignore[missing-attribute]
-      self._flops_cache = flop_analyzer.total()
+      with (
+          torch.no_grad(),
+          flop_counter.FlopCounterMode(display=False) as fc,
+      ):
+        self.model.encoder(mel[:1])
+      self._flops_cache = fc.get_total_flops()
     num_frames = len(sound.waveform) // whisper.audio.HOP_LENGTH
     num_chunks = (
         max(1, num_frames) + whisper.audio.N_FRAMES - 1

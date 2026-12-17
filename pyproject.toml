@@ -23,7 +23,6 @@ dependencies = [
     "bagz",
     "datasets>=4.0.0",
     "etils",
-    "fvcore",
     "google-genai",
     "huggingface_hub",
     "jax",
