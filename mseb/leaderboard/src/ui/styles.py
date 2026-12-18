@@ -225,6 +225,10 @@ gradio-app {
 
 .mseb-nav-btn button,
 button.mseb-nav-btn {
+    /* Gradio 6 renders the button directly in the Row, whose children get
+       `flex: 1 1 0%`; keep nav buttons at their content width. */
+    flex: 0 0 auto !important;
+    width: auto !important;
     background: transparent !important;
     border: none !important;
     border-bottom: 2.5px solid transparent !important;
@@ -492,6 +496,9 @@ div.mseb-compact-btn {
 button.mseb-compact-btn,
 .mseb-compact-btn a,
 a.mseb-compact-btn {
+    /* Gradio 6 renders the button directly in the Row, whose children get
+       `flex: 1 1 0%`; keep compact buttons at their content width. */
+    flex: 0 0 auto !important;
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
@@ -1138,36 +1145,39 @@ button.toggle-all-btn {
 /* Always-visible table scrollbars. ChromeOS (and Android, or macOS with "show
    scroll bars when scrolling") draw overlay scrollbars that stay hidden until
    the table is scrolled, so mouse users had no scrollbar to grab. Gradio sets
-   `scrollbar-width: thin` and `scrollbar-color` on the table, which keep
+   `scrollbar-width: thin` and `scrollbar-color` on the scroller, which keep
    overlay mode and override ::-webkit-scrollbar, so reset them to auto: Chrome
    always draws ::-webkit-scrollbar-styled scrollbars as classic scrollbars. */
-.leaderboard-table table {
+.leaderboard-table .virtual-table-viewport {
     scrollbar-width: auto !important;
     scrollbar-color: auto !important;
 }
 
-.leaderboard-table table::-webkit-scrollbar {
+.leaderboard-table .virtual-table-viewport::-webkit-scrollbar {
     width: 10px;
     height: 10px;
 }
 
-.leaderboard-table table::-webkit-scrollbar-track,
-.leaderboard-table table::-webkit-scrollbar-corner {
+.leaderboard-table .virtual-table-viewport::-webkit-scrollbar-track,
+.leaderboard-table .virtual-table-viewport::-webkit-scrollbar-corner {
     background: var(--bg-subtle);
 }
 
-.leaderboard-table table::-webkit-scrollbar-thumb {
+.leaderboard-table .virtual-table-viewport::-webkit-scrollbar-thumb {
     background: var(--border-strong);
     border: 2px solid var(--bg-subtle);
     border-radius: 5px;
 }
 
-.leaderboard-table table::-webkit-scrollbar-thumb:hover {
+.leaderboard-table .virtual-table-viewport::-webkit-scrollbar-thumb:hover {
     background: var(--text-muted);
 }
 
+/* No width override: Gradio 6.33 renders the header as its own <table> with
+   an inline width equal to the body rows' column sum. Stretching it to 100%
+   widened the header cells but not the body cells, so headers drifted right
+   of their columns whenever the table was narrower than the viewport. */
 .leaderboard-table table {
-    width: 100% !important;
     border-collapse: separate !important;
     border-spacing: 0 !important;
     font-size: 0.88rem;
@@ -1178,7 +1188,7 @@ button.toggle-all-btn {
    --mseb-table-max from the table's current position and updates it as the
    page scrolls, so the table grows until it fills the space below the sticky
    top bar. The fallback applies before the JS runs. */
-.leaderboard-table svelte-virtual-table-viewport table {
+.leaderboard-table .virtual-table-viewport {
     max-height: var(
         --mseb-table-max,
         max(420px, calc(100vh - var(--mseb-sticky-top, 4.5rem) - 1.5rem))
@@ -1211,17 +1221,17 @@ button.toggle-all-btn {
 }
 
 .leaderboard-table th:first-child,
-.leaderboard-table td:first-child {
+.leaderboard-table .body-cell:first-child {
     text-align: center !important;
 }
 
 .leaderboard-table th:nth-child(2),
-.leaderboard-table td:nth-child(2) {
+.leaderboard-table .body-cell:nth-child(2) {
     text-align: left !important;
 }
 
 .leaderboard-table th:nth-child(3),
-.leaderboard-table td:nth-child(3) {
+.leaderboard-table .body-cell:nth-child(3) {
     text-align: left !important;
 }
 
@@ -1244,7 +1254,7 @@ button.toggle-all-btn {
     text-align: center !important;
 }
 
-.leaderboard-table td {
+.leaderboard-table .body-cell {
     background-color: var(--bg-card);
     color: var(--text-body);
     padding: 0.38rem 0.5rem !important;
@@ -1257,14 +1267,14 @@ button.toggle-all-btn {
     word-break: normal !important;
 }
 
-.leaderboard-table td .cell-wrap {
+.leaderboard-table .body-cell .cell-wrap {
     white-space: normal !important;
     overflow-wrap: break-word !important;
     word-break: normal !important;
 }
 
 .leaderboard-table .cell-wrap,
-.leaderboard-table td > div,
+.leaderboard-table .body-cell > div,
 .leaderboard-table th > div,
 .leaderboard-table th span,
 .leaderboard-table th button {
@@ -1272,36 +1282,36 @@ button.toggle-all-btn {
     margin: 0 !important;
 }
 
-.leaderboard-table tr:hover td {
+.leaderboard-table .virtual-row:hover .body-cell {
     background-color: var(--bg-subtle) !important;
 }
 
-.leaderboard-table td {
+.leaderboard-table .body-cell {
     cursor: pointer !important;
 }
 
-.leaderboard-table td:hover {
+.leaderboard-table .body-cell:hover {
     background-color: var(--primary-soft) !important;
 }
 
-.leaderboard-table td a {
+.leaderboard-table .body-cell a {
     color: var(--link-color) !important;
     font-weight: 600 !important;
     text-decoration: none !important;
 }
 
-.leaderboard-table td a:hover {
+.leaderboard-table .body-cell a:hover {
     text-decoration: underline !important;
 }
 
-.leaderboard-table td:not(:first-child):not(:nth-child(2)):not(:nth-child(3)) {
+.leaderboard-table .body-cell:not(:first-child):not(:nth-child(2)):not(:nth-child(3)) {
     font-family: var(--font-mono) !important;
     font-variant-numeric: tabular-nums;
 }
 
-.leaderboard-table td ul,
-.leaderboard-table td ol,
-.leaderboard-table td li {
+.leaderboard-table .body-cell ul,
+.leaderboard-table .body-cell ol,
+.leaderboard-table .body-cell li {
     list-style: none !important;
     list-style-type: none !important;
     display: inline !important;
@@ -1309,11 +1319,37 @@ button.toggle-all-btn {
     padding: 0 !important;
 }
 
-.leaderboard-table td li::marker,
-.leaderboard-table td *::marker {
+.leaderboard-table .body-cell li::marker,
+.leaderboard-table .body-cell *::marker {
     content: "" !important;
     display: none !important;
 }
+
+/* Gradio 6.33 body cells lay out their value with flexbox (and a full-width
+   span), so text-align on the cell alone does not position values. Ranked
+   tables center values under their centered headers, except the Model and
+   Tags columns; Models / Tasks tables keep every value left-aligned under
+   their left-aligned headers. */
+.mseb-ranked-table .body-cell .cell-wrap {
+    justify-content: center !important;
+}
+
+.mseb-ranked-table .body-cell .cell-wrap > span {
+    text-align: center !important;
+}
+
+.mseb-ranked-table .body-cell:nth-child(2) .cell-wrap,
+.mseb-ranked-table .body-cell:nth-child(3) .cell-wrap,
+.leaderboard-table:not(.mseb-ranked-table) .body-cell .cell-wrap {
+    justify-content: flex-start !important;
+}
+
+.mseb-ranked-table .body-cell:nth-child(2) .cell-wrap > span,
+.mseb-ranked-table .body-cell:nth-child(3) .cell-wrap > span,
+.leaderboard-table:not(.mseb-ranked-table) .body-cell .cell-wrap > span {
+    text-align: left !important;
+}
+
 
 .task-info-banner {
     background: var(--banner-gradient);
@@ -1411,6 +1447,12 @@ button.toggle-all-btn {
     gap: 0.5rem !important;
 }
 
+/* Gradio 6 keeps visible=False blocks in the DOM with class `hide`; the
+   `display: flex !important` above would otherwise keep a closed pane shown. */
+.mseb-detail-pane.hide {
+    display: none !important;
+}
+
 .mseb-detail-pane > div {
     flex: 0 0 auto !important;
     width: 100% !important;
@@ -1460,6 +1502,7 @@ button.toggle-all-btn {
 
 .mseb-dp-close-btn button,
 button.mseb-dp-close-btn {
+    flex: 0 0 auto !important;
     min-width: 28px !important;
     width: 28px !important;
     height: 28px !important;
@@ -1878,6 +1921,34 @@ button.mseb-dp-close-btn:hover {
 # `.gradio-container... .contain`, so media rules there never match the outer
 # containers. `:root` / `#id` selectors keep these above Gradio's specificity.
 HEAD_CSS = """
+@media (min-width: 721px) {
+    /* Keep the leading columns (Rank + Model on leaderboards, the first column on
+       Models / Tasks) visible when the table scrolls sideways. Gradio 6.33 no
+       longer implements DataFrame pinned_columns; components.py tags the table
+       with mseb-pin-<n>, and head JS sets --mseb-pin1-w to the first column's
+       width. Phones (<=720px) skip pinning, which would leave ~120px for scores.
+       Lives in HEAD_CSS because Gradio prefixes custom-CSS selectors, which would
+       outrank a phone override. */
+    .leaderboard-table.mseb-pin-1 .header-table th:first-child,
+    .leaderboard-table.mseb-pin-1 .virtual-row > .body-cell:first-child,
+    .leaderboard-table.mseb-pin-2 .header-table th:nth-child(-n+2),
+    .leaderboard-table.mseb-pin-2 .virtual-row > .body-cell:nth-child(-n+2) {
+        position: sticky !important;
+        left: 0 !important;
+        z-index: 4 !important;
+    }
+
+    .leaderboard-table.mseb-pin-2 .header-table th:nth-child(2),
+    .leaderboard-table.mseb-pin-2 .virtual-row > .body-cell:nth-child(2) {
+        left: var(--mseb-pin1-w, 52px) !important;
+        box-shadow: 2px 0 0 var(--border-color) !important;
+    }
+
+    .leaderboard-table.mseb-pin-1 .header-table th:first-child,
+    .leaderboard-table.mseb-pin-2 .header-table th:nth-child(-n+2) {
+        z-index: 11 !important;
+    }
+}
 @media (max-width: 1439px) {
     /* Details opens as an overlay so it never squeezes the table. */
     #mseb-detail-pane {
@@ -1906,7 +1977,8 @@ HEAD_CSS = """
     :root .gradio-container.gradio-container {
         padding: 0.35rem 0.5rem !important;
     }
-    :root .gradio-container main.fillable {
+    :root .gradio-container main.fillable,
+    :root .gradio-container .main.fillable {
         padding-left: 0 !important;
         padding-right: 0 !important;
     }

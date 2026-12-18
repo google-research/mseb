@@ -278,14 +278,12 @@ def resolve_table_column_widths(
     fit_px = min(int(len(label) * 8.2) + 44, _MAX_LABEL_WIDTH_PX)
     return f"{max(known_px, fit_px)}px"
 
-  # Gradio applies column_widths only to the first 50 columns and, when a
-  # width is given, skips measuring the rest, leaving them 0px wide (one
-  # character per line, i.e. very tall rows). Let Gradio size those itself.
-  return [_width(c) for c in df.columns[:_GRADIO_MAX_SIZED_COLUMNS]]
+  # Size every column: Gradio 6 sizes unlisted columns from their content,
+  # which wraps long dataset headers onto several lines in narrow columns.
+  return [_width(c) for c in df.columns]
 
 
 _MAX_LABEL_WIDTH_PX = 280
-_GRADIO_MAX_SIZED_COLUMNS = 50
 
 
 def table_payload(
@@ -394,11 +392,13 @@ def create_leaderboard_table(
   return gr.DataFrame(
       **table_payload(df, header_labels),
       interactive=False,
+      # No fullscreen / copy toolbar (Gradio 6 shows both by default); it adds
+      # an empty-looking strip above the table. CSV export covers copying.
+      buttons=[],
       pinned_columns=pinned_columns,
       elem_classes=(
-          ["leaderboard-table", "mseb-ranked-table"]
-          if ranked
-          else ["leaderboard-table"]
+          ["leaderboard-table", f"mseb-pin-{pinned_columns}"]
+          + (["mseb-ranked-table"] if ranked else [])
       ),
       # High cap so Gradio buffers enough rows; CSS bounds the visible height
       # to the viewport (see .leaderboard-table in styles.py).

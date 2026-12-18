@@ -22,7 +22,7 @@ import os
 import re
 import tempfile
 import threading
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 import pandas as pd
 from src.config import MetricDirection
@@ -252,6 +252,7 @@ _LABEL_FREE_COLS = frozenset({"Rank", "Model", "Tags"})
 _ARROW_UP = "↑"
 _ARROW_DOWN = "↓"
 _ARROW_SUFFIX_RE = re.compile(r"\s*[↑↓⬆⬇]\ufe0f?$")
+_ARROW_DOWN_SUFFIX_RE = re.compile(r"[↓⬇]\ufe0f?$")
 
 
 def score_header_labels(
@@ -313,14 +314,24 @@ def table_datatypes(df: pd.DataFrame) -> List[str]:
   return ["number" if c in numeric else "markdown" for c in df.columns]
 
 
+# Sort keys for missing numeric cells (shown as "—"); far outside any score.
+_MISSING_SORT_LOW = -1e9
+_MISSING_SORT_HIGH = 1e9
+
+
+def _is_missing_sentinel(value: Any) -> bool:
+  return isinstance(value, (int, float)) and abs(value) >= _MISSING_SORT_HIGH
+
+
 def build_table_value(
     df: pd.DataFrame, header_labels: Optional[Dict[str, str]] = None
 ) -> Any:
   """Wraps a display frame so Gradio sorts raw numbers but shows text.
 
-  Numeric cells keep their float value (missing scores become null, which
-  Gradio sorts like 0, i.e. last when descending) while the Styler supplies
-  the 2-decimal / "—" display text.
+  Numeric cells keep their float value while the Styler supplies the
+  2-decimal / "—" display text. Missing scores get a sentinel at the "worse"
+  end of the column (Gradio 6 sorts null cells unpredictably), so "—" sorts
+  last when a column is sorted best-first.
 
   Args:
     df: Display frame from
@@ -343,15 +354,19 @@ def build_table_value(
   }
   for col in numeric:
     if out[col].isna().any():
-      out[col] = out[col].astype(object).where(out[col].notna(), None)
-  formatters = {
-      c: (
-          (lambda v: format_score(v, precision=0))
-          if c in integer
-          else (lambda v: format_score(v, precision=2))
+      lower_better = bool(_ARROW_DOWN_SUFFIX_RE.search(str(col)))
+      out[col] = out[col].fillna(
+          _MISSING_SORT_HIGH if lower_better else _MISSING_SORT_LOW
       )
-      for c in numeric
-  }
+
+  def _fmt(precision: int) -> Callable[[Any], str]:
+    return lambda v: (
+        format_score(None)
+        if _is_missing_sentinel(v)
+        else format_score(v, precision=precision)
+    )
+
+  formatters = {c: _fmt(0 if c in integer else 2) for c in numeric}
   return out.style.format(formatters)
 
 

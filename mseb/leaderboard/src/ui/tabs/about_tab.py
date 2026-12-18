@@ -160,6 +160,6 @@ def create_about_tab() -> gr.TabItem:
           label="Copy BibTeX Citation",
           lines=8,
           elem_id="citation-textbox",
-          show_copy_button=True,
+          buttons=["copy"],
           interactive=False,
       )

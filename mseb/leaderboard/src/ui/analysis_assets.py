@@ -403,7 +403,13 @@ ANALYSIS_HEAD_JS = r"""
             lastW = w;
         }).observe(root);
     }
-    window.addEventListener('load', () => { watchTheme(); watchResize(); });
+    // Gradio 6 injects head scripts after window "load" has fired.
+    const start = () => { watchTheme(); watchResize(); };
+    if (document.readyState === 'complete') {
+        start();
+    } else {
+        window.addEventListener('load', start);
+    }
 })();
 
 // Analysis view: delegated tooltips (data-mseb-tip), model spotlight and

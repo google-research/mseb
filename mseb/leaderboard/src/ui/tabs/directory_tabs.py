@@ -40,7 +40,7 @@ def create_home_view(kpis: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
         label="Copy BibTeX Citation",
         lines=8,
         elem_id="citation-textbox",
-        show_copy_button=True,
+        buttons=["copy"],
         interactive=False,
     )
   return {}

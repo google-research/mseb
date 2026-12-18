@@ -739,6 +739,10 @@ class AggregatorTest(absltest.TestCase):
         components.resolve_table_column_widths(df),
         ["52px", "188px", "165px", "130px"],
     )
+    # Every column gets a width (Gradio 6 has no 50-column limit), so long
+    # dataset headers past column 50 do not wrap into narrow columns.
+    wide_df = pd.DataFrame([{f"Dataset{i}": 1.0 for i in range(60)}])
+    self.assertLen(components.resolve_table_column_widths(wide_df), 60)
 
   def test_write_summary_csv(self):
     sample = pd.DataFrame([{
@@ -817,7 +821,14 @@ class AggregatorTest(absltest.TestCase):
     labels = formatting.score_header_labels(display.columns)
     styler = formatting.build_table_value(display, labels)
     self.assertEqual(styler.data.iloc[0]["Average ↑"], 64.35)
-    self.assertIsNone(styler.data.iloc[1]["Classification ↑"])
+    # Missing scores sort at the "worse" end (Gradio 6 sorts nulls
+    # unpredictably) but still render as "—".
+    self.assertLess(styler.data.iloc[1]["Classification ↑"], -1e6)
+    lower = formatting.build_table_value(
+        pd.DataFrame({"Model": ["a", "b"], "WER ↓": [5.0, float("nan")]})
+    )
+    self.assertGreater(lower.data.iloc[1]["WER ↓"], 1e6)
+    self.assertIn(">—<", lower.to_html())
     rendered = styler.to_html()
     self.assertIn(">9.83<", rendered)
     self.assertIn(">—<", rendered)

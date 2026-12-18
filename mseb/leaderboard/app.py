@@ -250,6 +250,382 @@ def _filters_toggle_label(active_count: int) -> Tuple[str, list[str]]:
   return "Filters ▸", classes
 
 
+def _build_theme() -> gr.themes.Base:
+  """Returns the leaderboard Gradio theme."""
+  return gr.themes.Soft(
+      primary_hue="blue",
+      secondary_hue="slate",
+      font=[gr.themes.GoogleFont("Inter"), "ui-sans-serif", "sans-serif"],
+      font_mono=[
+          gr.themes.GoogleFont("JetBrains Mono"),
+          "ui-monospace",
+          "monospace",
+      ],
+  )
+
+
+def _build_head_html() -> str:
+  """Returns the <head> CSS and JS injected into every page."""
+  head_html = f"<style>{HEAD_CSS}</style>" + """
+    <script>
+    // Gradio 6 injects head scripts after window "load" has fired, so run
+    // load-time setup immediately when the page has already loaded.
+    window.msebOnLoad = function(fn) {
+        if (document.readyState === 'complete') {
+            setTimeout(fn, 0);
+        } else {
+            window.addEventListener('load', fn);
+        }
+    };
+    // Gradio focuses the table wrapper on cell click without preventScroll;
+    // the wrapper is taller than the viewport, so the page jumped to its top.
+    (function() {
+        const origFocus = HTMLElement.prototype.focus;
+        HTMLElement.prototype.focus = function(opts) {
+            if (this.classList && this.classList.contains('table-wrap') &&
+                this.closest('.leaderboard-table')) {
+                return origFocus.call(
+                    this, Object.assign({}, opts, {preventScroll: true})
+                );
+            }
+            return origFocus.call(this, opts);
+        };
+    })();
+
+    // Allow native browser right-click context menu inside tables and links
+    window.addEventListener('contextmenu', function(e) {
+        if (e.target && (e.target.closest('.leaderboard-table') || e.target.closest('table') || e.target.closest('td') || e.target.closest('th') || e.target.closest('a'))) {
+            e.stopImmediatePropagation();
+        }
+    }, true);
+
+    (function() {
+        function applyMsebPillStates() {
+            const holder = document.getElementById('mseb-pill-states');
+            if (!holder) return;
+            let states = {};
+            try {
+                states = JSON.parse(holder.getAttribute('data-states') || '{}');
+            } catch (e) {
+                return;
+            }
+            const knownRoots = document.querySelectorAll(
+                '.mseb-pill-group, .column-selector-group'
+            );
+            knownRoots.forEach((root) => {
+                const map = (root.id && states[root.id]) ? states[root.id] : {};
+                root.querySelectorAll('label').forEach((label) => {
+                    const span = label.querySelector('span');
+                    const txt = (
+                        span ? span.textContent : (label.textContent || '')
+                    ).trim();
+                    const info = map[txt];
+                    const state = info ? info.s : 'normal';
+                    const tip = info ? (info.t || '') : '';
+                    const input = label.querySelector('input[type="checkbox"]');
+                    const isChecked = !!(input && input.checked);
+                    const isPartial = isChecked && state === 'partial';
+                    const isUnavailable = isChecked && state === 'unavailable';
+                    if (label.classList.contains('mseb-pill-partial') !== isPartial) {
+                        label.classList.toggle('mseb-pill-partial', isPartial);
+                    }
+                    if (label.classList.contains('mseb-pill-unavailable') !== isUnavailable) {
+                        label.classList.toggle('mseb-pill-unavailable', isUnavailable);
+                    }
+                    if (input) {
+                        if (input.indeterminate !== isPartial) {
+                            input.indeterminate = isPartial;
+                        }
+                        const ariaVal = isPartial
+                            ? 'mixed'
+                            : (isChecked ? 'true' : 'false');
+                        if (input.getAttribute('aria-checked') !== ariaVal) {
+                            input.setAttribute('aria-checked', ariaVal);
+                        }
+                    }
+                    if (tip && isChecked) {
+                        if (label.getAttribute('title') !== tip) {
+                            label.setAttribute('title', tip);
+                        }
+                    } else if (label.hasAttribute('title')) {
+                        label.removeAttribute('title');
+                    }
+                });
+            });
+        }
+
+        let rafScheduled = false;
+        function scheduleApply() {
+            if (rafScheduled) return;
+            rafScheduled = true;
+            requestAnimationFrame(() => {
+                rafScheduled = false;
+                applyMsebPillStates();
+            });
+        }
+
+        const observer = new MutationObserver(scheduleApply);
+        function startObserver() {
+            if (document.body) {
+                observer.observe(document.body, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['data-states'],
+                });
+                scheduleApply();
+            }
+        }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', startObserver);
+        } else {
+            startObserver();
+        }
+        window.msebOnLoad(scheduleApply);
+        document.addEventListener('change', scheduleApply, true);
+    })();
+
+    // Sticky side panes start below the sticky top bar, whose height grows
+    // when its links wrap on narrow windows.
+    (function() {
+        function syncStickyTop() {
+            const bar = document.querySelector('.mseb-topbar');
+            if (!bar) return;
+            const top = Math.ceil(bar.getBoundingClientRect().height) + 12;
+            document.documentElement.style.setProperty(
+                '--mseb-sticky-top', top + 'px'
+            );
+        }
+        function start() {
+            const bar = document.querySelector('.mseb-topbar');
+            if (!bar) {
+                setTimeout(start, 250);
+                return;
+            }
+            syncStickyTop();
+            new ResizeObserver(syncStickyTop).observe(bar);
+        }
+        window.msebOnLoad(start);
+    })();
+
+    // Fit each visible leaderboard table into the viewport space below its top
+    // edge (or below the sticky top bar once scrolled past it), so its bottom
+    // edge and horizontal scrollbar are on screen. Recomputed on scroll,
+    // resize, and DOM changes (tab switches, filter updates).
+    (function() {
+        const MIN_PX = 240;
+        const GAP_PX = 12;
+        let scheduled = false;
+        function fitTables() {
+            scheduled = false;
+            const bar = document.querySelector('.mseb-topbar');
+            const barBottom = (bar && getComputedStyle(bar).position === 'sticky')
+                ? bar.getBoundingClientRect().bottom : 0;
+            document.querySelectorAll('.leaderboard-table').forEach((t) => {
+                if (!t.offsetParent) return;
+                const sc = t.querySelector('.virtual-table-viewport');
+                // Measure from the scroller, below any DataFrame toolbar.
+                const top = Math.max(
+                    (sc || t).getBoundingClientRect().top, barBottom
+                );
+                const px = Math.max(
+                    MIN_PX, Math.floor(window.innerHeight - top - GAP_PX)
+                );
+                const val = px + 'px';
+                if (t.style.getPropertyValue('--mseb-table-max') !== val) {
+                    t.style.setProperty('--mseb-table-max', val);
+                }
+                // Width of the first column, for the second pinned column.
+                const firstTh = t.querySelector('.header-table th');
+                if (firstTh) {
+                    const w = Math.round(firstTh.getBoundingClientRect().width) + 'px';
+                    if (t.style.getPropertyValue('--mseb-pin1-w') !== w) {
+                        t.style.setProperty('--mseb-pin1-w', w);
+                    }
+                }
+                // Reserve the table's full (scrolled-to-top-bar) height below
+                // it while it is capped, so the page can scroll freely and the
+                // table grows into that space. The reserved space is always
+                // below the fold. Short tables that fit need no reserve.
+                let reserve = '';
+                if (sc) {
+                    // Natural (uncapped) table height: rows plus the
+                    // horizontal scrollbar. scrollHeight equals it whether or
+                    // not the table currently overflows, so the reserve does
+                    // not jump when the cap passes it.
+                    const content = sc.scrollHeight
+                        + (sc.offsetHeight - sc.clientHeight);
+                    if (content > px + 1) {
+                        const full = Math.floor(
+                            window.innerHeight - barBottom - GAP_PX
+                        );
+                        // Space above the scroller inside the table block;
+                        // not offsetHeight, which already includes the reserve.
+                        const chrome = sc.getBoundingClientRect().top
+                            - t.getBoundingClientRect().top + 16;
+                        // Never reserve more than the table can grow into.
+                        const grow = Math.min(Math.max(px, full), content);
+                        reserve = Math.ceil(grow + chrome) + 'px';
+                    }
+                }
+                if (t.style.minHeight !== reserve) t.style.minHeight = reserve;
+            });
+        }
+        function schedule() {
+            if (scheduled) return;
+            scheduled = true;
+            requestAnimationFrame(fitTables);
+        }
+        // Resizes and zoom changes move the table and the scroll position over
+        // several frames (reflow, scroll anchoring, Gradio re-measuring), so a
+        // single pass can read an intermediate layout. Re-fit until it settles.
+        let settleTimers = [];
+        function scheduleSettled() {
+            schedule();
+            settleTimers.forEach(clearTimeout);
+            settleTimers = [100, 300, 700].map((ms) => setTimeout(schedule, ms));
+        }
+        function watchZoom() {
+            // Fires when devicePixelRatio changes (browser zoom, moving the
+            // window to another display); re-arm for the new ratio.
+            const mq = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+            mq.addEventListener('change', () => {
+                scheduleSettled();
+                watchZoom();
+            }, {once: true});
+        }
+        window.addEventListener('scroll', schedule, {passive: true});
+        window.addEventListener('resize', scheduleSettled);
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', scheduleSettled);
+        }
+        watchZoom();
+        window.msebOnLoad(() => {
+            scheduleSettled();
+            // Layout changes without DOM changes (hero reflow, top bar wrap).
+            new ResizeObserver(schedule).observe(document.documentElement);
+            // Gradio shows tabs and views by toggling style/class, not by
+            // adding nodes; a table's size changes from 0 when it appears.
+            const tableObserver = new ResizeObserver(schedule);
+            const observed = new WeakSet();
+            const observeTables = () => {
+                document.querySelectorAll('.leaderboard-table').forEach((t) => {
+                    if (observed.has(t)) return;
+                    observed.add(t);
+                    tableObserver.observe(t);
+                });
+            };
+            observeTables();
+            new MutationObserver(() => {
+                observeTables();
+                schedule();
+            }).observe(document.body, {childList: true, subtree: true});
+        });
+    })();
+
+    // On narrow windows the expanded Filters pane stacks above the table, so
+    // start collapsed there (clicking keeps the server-side state in sync).
+    (function() {
+        function collapseOnNarrow(tries) {
+            if (window.innerWidth > 1080) return;
+            const btn = document.getElementById('mseb-hide-filters-btn');
+            if (!btn) {
+                if (tries < 40) setTimeout(() => collapseOnNarrow(tries + 1), 250);
+                return;
+            }
+            if (btn.offsetParent !== null) btn.click();
+        }
+        window.msebOnLoad(() => collapseOnNarrow(0));
+    })();
+
+    // Drag the inner edge of the Filters (left) or Details (right) pane to
+    // resize it. Widths live in CSS variables on <html> (so they survive
+    // Gradio re-renders) and persist in localStorage.
+    (function() {
+        const EDGE_PX = 8;
+        const PANES = [
+            {sel: '.mseb-filters-sidebar', edge: 'right',
+             cssVar: '--mseb-filters-w', min: 240, max: 640},
+            {sel: '.mseb-detail-pane', edge: 'left',
+             cssVar: '--mseb-detail-w', min: 300, max: 960},
+        ];
+        const root = document.documentElement;
+        PANES.forEach((p) => {
+            const saved = parseInt(localStorage.getItem(p.cssVar) || '', 10);
+            if (saved >= p.min && saved <= p.max) {
+                root.style.setProperty(p.cssVar, saved + 'px');
+            }
+        });
+        function hitPane(e) {
+            if (window.innerWidth <= 1080) return null;
+            for (const p of PANES) {
+                const el = e.target.closest && e.target.closest(p.sel);
+                if (!el) continue;
+                const r = el.getBoundingClientRect();
+                const dist = p.edge === 'right'
+                    ? r.right - e.clientX : e.clientX - r.left;
+                if (dist >= 0 && dist <= EDGE_PX) return {p, el, r};
+            }
+            return null;
+        }
+        let hot = null;
+        let drag = null;
+        document.addEventListener('mousemove', (e) => {
+            if (drag) {
+                const dx = e.clientX - drag.x0;
+                const w = drag.p.edge === 'right' ? drag.w0 + dx : drag.w0 - dx;
+                const clamped = Math.max(drag.p.min, Math.min(drag.p.max, w));
+                root.style.setProperty(drag.p.cssVar, clamped + 'px');
+                return;
+            }
+            const hit = hitPane(e);
+            const el = hit ? hit.el : null;
+            if (hot && hot !== el) {
+                hot.classList.remove('mseb-resize-hot');
+                hot.style.cursor = '';
+            }
+            if (el) {
+                el.classList.add('mseb-resize-hot');
+                el.style.cursor = 'col-resize';
+            }
+            hot = el;
+        });
+        document.addEventListener('mousedown', (e) => {
+            const hit = hitPane(e);
+            if (!hit || e.button !== 0) return;
+            e.preventDefault();
+            drag = {p: hit.p, x0: e.clientX, w0: hit.r.width};
+            document.body.classList.add('mseb-resizing');
+        }, true);
+        document.addEventListener('mouseup', () => {
+            if (!drag) return;
+            const w = parseInt(
+                getComputedStyle(root).getPropertyValue(drag.p.cssVar), 10
+            );
+            if (w) localStorage.setItem(drag.p.cssVar, String(w));
+            drag = null;
+            document.body.classList.remove('mseb-resizing');
+        });
+    })();
+    </script>
+    """
+  head_html += f"<script>{ANALYSIS_HEAD_JS}</script>"
+  return head_html
+
+
+def launch_style_kwargs() -> Dict[str, Any]:
+  """Returns the theme, css and head arguments for ``gr.Blocks.launch``.
+
+  Gradio 6 takes these in ``launch()`` rather than the ``gr.Blocks``
+  constructor.
+  """
+  return {
+      "theme": _build_theme(),
+      "css": CUSTOM_CSS + ANALYSIS_CSS,
+      "head": _build_head_html(),
+  }
+
+
 def create_app(
     results_dir: Optional[str] = None,
     internal_result_prefix: Optional[str] = None,
@@ -365,347 +741,8 @@ def create_app(
       for m in data.models
   }
 
-  theme = gr.themes.Soft(
-      primary_hue="blue",
-      secondary_hue="slate",
-      font=[gr.themes.GoogleFont("Inter"), "ui-sans-serif", "sans-serif"],
-      font_mono=[
-          gr.themes.GoogleFont("JetBrains Mono"),
-          "ui-monospace",
-          "monospace",
-      ],
-  )
-
-  head_js = f"<style>{HEAD_CSS}</style>" + """
-    <script>
-    // Gradio focuses the table wrapper on cell click without preventScroll;
-    // the wrapper is taller than the viewport, so the page jumped to its top.
-    (function() {
-        const origFocus = HTMLElement.prototype.focus;
-        HTMLElement.prototype.focus = function(opts) {
-            if (this.classList && this.classList.contains('table-wrap') &&
-                this.closest('.leaderboard-table')) {
-                return origFocus.call(
-                    this, Object.assign({}, opts, {preventScroll: true})
-                );
-            }
-            return origFocus.call(this, opts);
-        };
-    })();
-
-    // Allow native browser right-click context menu inside tables and links
-    window.addEventListener('contextmenu', function(e) {
-        if (e.target && (e.target.closest('.leaderboard-table') || e.target.closest('table') || e.target.closest('td') || e.target.closest('th') || e.target.closest('a'))) {
-            e.stopImmediatePropagation();
-        }
-    }, true);
-
-    (function() {
-        function applyMsebPillStates() {
-            const holder = document.getElementById('mseb-pill-states');
-            if (!holder) return;
-            let states = {};
-            try {
-                states = JSON.parse(holder.getAttribute('data-states') || '{}');
-            } catch (e) {
-                return;
-            }
-            const knownRoots = document.querySelectorAll(
-                '.mseb-pill-group, .column-selector-group'
-            );
-            knownRoots.forEach((root) => {
-                const map = (root.id && states[root.id]) ? states[root.id] : {};
-                root.querySelectorAll('label').forEach((label) => {
-                    const span = label.querySelector('span');
-                    const txt = (
-                        span ? span.textContent : (label.textContent || '')
-                    ).trim();
-                    const info = map[txt];
-                    const state = info ? info.s : 'normal';
-                    const tip = info ? (info.t || '') : '';
-                    const input = label.querySelector('input[type="checkbox"]');
-                    const isChecked = !!(input && input.checked);
-                    const isPartial = isChecked && state === 'partial';
-                    const isUnavailable = isChecked && state === 'unavailable';
-                    if (label.classList.contains('mseb-pill-partial') !== isPartial) {
-                        label.classList.toggle('mseb-pill-partial', isPartial);
-                    }
-                    if (label.classList.contains('mseb-pill-unavailable') !== isUnavailable) {
-                        label.classList.toggle('mseb-pill-unavailable', isUnavailable);
-                    }
-                    if (input) {
-                        if (input.indeterminate !== isPartial) {
-                            input.indeterminate = isPartial;
-                        }
-                        const ariaVal = isPartial
-                            ? 'mixed'
-                            : (isChecked ? 'true' : 'false');
-                        if (input.getAttribute('aria-checked') !== ariaVal) {
-                            input.setAttribute('aria-checked', ariaVal);
-                        }
-                    }
-                    if (tip && isChecked) {
-                        if (label.getAttribute('title') !== tip) {
-                            label.setAttribute('title', tip);
-                        }
-                    } else if (label.hasAttribute('title')) {
-                        label.removeAttribute('title');
-                    }
-                });
-            });
-        }
-
-        let rafScheduled = false;
-        function scheduleApply() {
-            if (rafScheduled) return;
-            rafScheduled = true;
-            requestAnimationFrame(() => {
-                rafScheduled = false;
-                applyMsebPillStates();
-            });
-        }
-
-        const observer = new MutationObserver(scheduleApply);
-        function startObserver() {
-            if (document.body) {
-                observer.observe(document.body, {
-                    childList: true,
-                    subtree: true,
-                    attributes: true,
-                    attributeFilter: ['data-states'],
-                });
-                scheduleApply();
-            }
-        }
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', startObserver);
-        } else {
-            startObserver();
-        }
-        window.addEventListener('load', scheduleApply);
-        document.addEventListener('change', scheduleApply, true);
-    })();
-
-    // Sticky side panes start below the sticky top bar, whose height grows
-    // when its links wrap on narrow windows.
-    (function() {
-        function syncStickyTop() {
-            const bar = document.querySelector('.mseb-topbar');
-            if (!bar) return;
-            const top = Math.ceil(bar.getBoundingClientRect().height) + 12;
-            document.documentElement.style.setProperty(
-                '--mseb-sticky-top', top + 'px'
-            );
-        }
-        function start() {
-            const bar = document.querySelector('.mseb-topbar');
-            if (!bar) {
-                setTimeout(start, 250);
-                return;
-            }
-            syncStickyTop();
-            new ResizeObserver(syncStickyTop).observe(bar);
-        }
-        window.addEventListener('load', start);
-    })();
-
-    // Fit each visible leaderboard table into the viewport space below its top
-    // edge (or below the sticky top bar once scrolled past it), so its bottom
-    // edge and horizontal scrollbar are on screen. Recomputed on scroll,
-    // resize, and DOM changes (tab switches, filter updates).
-    (function() {
-        const MIN_PX = 240;
-        const GAP_PX = 12;
-        let scheduled = false;
-        function fitTables() {
-            scheduled = false;
-            const bar = document.querySelector('.mseb-topbar');
-            const barBottom = (bar && getComputedStyle(bar).position === 'sticky')
-                ? bar.getBoundingClientRect().bottom : 0;
-            document.querySelectorAll('.leaderboard-table').forEach((t) => {
-                if (!t.offsetParent) return;
-                const top = Math.max(t.getBoundingClientRect().top, barBottom);
-                const px = Math.max(
-                    MIN_PX, Math.floor(window.innerHeight - top - GAP_PX)
-                );
-                const val = px + 'px';
-                if (t.style.getPropertyValue('--mseb-table-max') !== val) {
-                    t.style.setProperty('--mseb-table-max', val);
-                }
-                // Reserve the table's full (scrolled-to-top-bar) height below
-                // it while it is capped, so the page can scroll freely and the
-                // table grows into that space. The reserved space is always
-                // below the fold. Short tables that fit need no reserve.
-                const sc = t.querySelector('svelte-virtual-table-viewport table');
-                let reserve = '';
-                if (sc) {
-                    // Natural (uncapped) table height: rows plus the
-                    // horizontal scrollbar. scrollHeight equals it whether or
-                    // not the table currently overflows, so the reserve does
-                    // not jump when the cap passes it.
-                    const content = sc.scrollHeight
-                        + (sc.offsetHeight - sc.clientHeight);
-                    if (content > px + 1) {
-                        const full = Math.floor(
-                            window.innerHeight - barBottom - GAP_PX
-                        );
-                        // Space above the scroller inside the table block;
-                        // not offsetHeight, which already includes the reserve.
-                        const chrome = sc.getBoundingClientRect().top
-                            - t.getBoundingClientRect().top + 16;
-                        // Never reserve more than the table can grow into.
-                        const grow = Math.min(Math.max(px, full), content);
-                        reserve = Math.ceil(grow + chrome) + 'px';
-                    }
-                }
-                if (t.style.minHeight !== reserve) t.style.minHeight = reserve;
-            });
-        }
-        function schedule() {
-            if (scheduled) return;
-            scheduled = true;
-            requestAnimationFrame(fitTables);
-        }
-        // Resizes and zoom changes move the table and the scroll position over
-        // several frames (reflow, scroll anchoring, Gradio re-measuring), so a
-        // single pass can read an intermediate layout. Re-fit until it settles.
-        let settleTimers = [];
-        function scheduleSettled() {
-            schedule();
-            settleTimers.forEach(clearTimeout);
-            settleTimers = [100, 300, 700].map((ms) => setTimeout(schedule, ms));
-        }
-        function watchZoom() {
-            // Fires when devicePixelRatio changes (browser zoom, moving the
-            // window to another display); re-arm for the new ratio.
-            const mq = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-            mq.addEventListener('change', () => {
-                scheduleSettled();
-                watchZoom();
-            }, {once: true});
-        }
-        window.addEventListener('scroll', schedule, {passive: true});
-        window.addEventListener('resize', scheduleSettled);
-        if (window.visualViewport) {
-            window.visualViewport.addEventListener('resize', scheduleSettled);
-        }
-        watchZoom();
-        window.addEventListener('load', () => {
-            scheduleSettled();
-            // Layout changes without DOM changes (hero reflow, top bar wrap).
-            new ResizeObserver(schedule).observe(document.documentElement);
-            // Gradio shows tabs and views by toggling style/class, not by
-            // adding nodes; a table's size changes from 0 when it appears.
-            const tableObserver = new ResizeObserver(schedule);
-            const observed = new WeakSet();
-            const observeTables = () => {
-                document.querySelectorAll('.leaderboard-table').forEach((t) => {
-                    if (observed.has(t)) return;
-                    observed.add(t);
-                    tableObserver.observe(t);
-                });
-            };
-            observeTables();
-            new MutationObserver(() => {
-                observeTables();
-                schedule();
-            }).observe(document.body, {childList: true, subtree: true});
-        });
-    })();
-
-    // On narrow windows the expanded Filters pane stacks above the table, so
-    // start collapsed there (clicking keeps the server-side state in sync).
-    (function() {
-        function collapseOnNarrow(tries) {
-            if (window.innerWidth > 1080) return;
-            const btn = document.getElementById('mseb-hide-filters-btn');
-            if (!btn) {
-                if (tries < 40) setTimeout(() => collapseOnNarrow(tries + 1), 250);
-                return;
-            }
-            if (btn.offsetParent !== null) btn.click();
-        }
-        window.addEventListener('load', () => collapseOnNarrow(0));
-    })();
-
-    // Drag the inner edge of the Filters (left) or Details (right) pane to
-    // resize it. Widths live in CSS variables on <html> (so they survive
-    // Gradio re-renders) and persist in localStorage.
-    (function() {
-        const EDGE_PX = 8;
-        const PANES = [
-            {sel: '.mseb-filters-sidebar', edge: 'right',
-             cssVar: '--mseb-filters-w', min: 240, max: 640},
-            {sel: '.mseb-detail-pane', edge: 'left',
-             cssVar: '--mseb-detail-w', min: 300, max: 960},
-        ];
-        const root = document.documentElement;
-        PANES.forEach((p) => {
-            const saved = parseInt(localStorage.getItem(p.cssVar) || '', 10);
-            if (saved >= p.min && saved <= p.max) {
-                root.style.setProperty(p.cssVar, saved + 'px');
-            }
-        });
-        function hitPane(e) {
-            if (window.innerWidth <= 1080) return null;
-            for (const p of PANES) {
-                const el = e.target.closest && e.target.closest(p.sel);
-                if (!el) continue;
-                const r = el.getBoundingClientRect();
-                const dist = p.edge === 'right'
-                    ? r.right - e.clientX : e.clientX - r.left;
-                if (dist >= 0 && dist <= EDGE_PX) return {p, el, r};
-            }
-            return null;
-        }
-        let hot = null;
-        let drag = null;
-        document.addEventListener('mousemove', (e) => {
-            if (drag) {
-                const dx = e.clientX - drag.x0;
-                const w = drag.p.edge === 'right' ? drag.w0 + dx : drag.w0 - dx;
-                const clamped = Math.max(drag.p.min, Math.min(drag.p.max, w));
-                root.style.setProperty(drag.p.cssVar, clamped + 'px');
-                return;
-            }
-            const hit = hitPane(e);
-            const el = hit ? hit.el : null;
-            if (hot && hot !== el) {
-                hot.classList.remove('mseb-resize-hot');
-                hot.style.cursor = '';
-            }
-            if (el) {
-                el.classList.add('mseb-resize-hot');
-                el.style.cursor = 'col-resize';
-            }
-            hot = el;
-        });
-        document.addEventListener('mousedown', (e) => {
-            const hit = hitPane(e);
-            if (!hit || e.button !== 0) return;
-            e.preventDefault();
-            drag = {p: hit.p, x0: e.clientX, w0: hit.r.width};
-            document.body.classList.add('mseb-resizing');
-        }, true);
-        document.addEventListener('mouseup', () => {
-            if (!drag) return;
-            const w = parseInt(
-                getComputedStyle(root).getPropertyValue(drag.p.cssVar), 10
-            );
-            if (w) localStorage.setItem(drag.p.cssVar, String(w));
-            drag = null;
-            document.body.classList.remove('mseb-resizing');
-        });
-    })();
-    </script>
-    """
-  head_js += f"<script>{ANALYSIS_HEAD_JS}</script>"
-
   with gr.Blocks(
       title="MSEB Leaderboard",
-      css=CUSTOM_CSS + ANALYSIS_CSS,
-      head=head_js,
-      theme=theme,
       fill_width=True,
       analytics_enabled=False,
   ) as app_demo:
@@ -850,7 +887,7 @@ def create_app(
             )
             subset_selector.unrender()
             task_subset_controls[task_key] = (subset_selector, subset_toggle)
-          with gr.Tabs(elem_classes=["tab-buttons"]) as benchmark_tabs:
+          with gr.Tabs(elem_classes=["tab-buttons"]):
             overall_handles = create_overall_tab(
                 data,
                 initial_overall_df=initial_views["overall_df"],
@@ -2006,21 +2043,29 @@ def create_app(
     models_by_id = {m.entry_id: m for m in data.models}
 
     # Show only the active benchmark tab's column / subset card in Filters.
-    def _show_tab_selector(evt: gr.SelectData) -> Tuple[Any, ...]:
-      active = evt.index if isinstance(evt.index, int) else 0
+    # Gradio 6 does not fire gr.Tabs.select on tab clicks, so listen on each
+    # gr.Tab instead (same order as the cards: Overall, then tab_task_keys).
+    def _show_tab_selector(active: int) -> Tuple[Any, ...]:
       return tuple(
           gr.update(visible=(i == active))
           for i in range(1 + len(task_subset_cards))
       )
 
-    benchmark_tabs.select(
-        fn=_show_tab_selector,
-        inputs=[],
-        outputs=[ov_cols_card, *task_subset_cards],
-    )
+    benchmark_tab_blocks = [overall_handles["tab"]] + [
+        th["tab"] for th in task_handles_list
+    ]
+    for tab_idx, tab_block in enumerate(benchmark_tab_blocks):
+      tab_block.select(
+          fn=lambda active=tab_idx: _show_tab_selector(active),
+          inputs=[],
+          outputs=[ov_cols_card, *task_subset_cards],
+      )
 
     # Details describe one tab's cell; hide them when closed or the tab changes.
-    for hide_trigger in (close_detail_btn.click, benchmark_tabs.select):
+    hide_triggers = [close_detail_btn.click] + [
+        tab_block.select for tab_block in benchmark_tab_blocks
+    ]
+    for hide_trigger in hide_triggers:
       hide_trigger(
           fn=lambda: gr.update(visible=False),
           inputs=[],
@@ -2134,6 +2179,7 @@ def main() -> None:
       show_error=True,
       share=False,
       ssr_mode=False,
+      **launch_style_kwargs(),
   )
 
 

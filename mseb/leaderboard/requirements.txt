@@ -1,3 +1,7 @@
-gradio<6.0.0
+gradio==6.33.0
 numpy
 pandas
+# Pinned to versions with security fixes (starlette CVE-2026-48710; pillow
+# CVE-2026-112398 and related CVEs fixed in 13.0).
+pillow==13.0.0
+starlette==1.0.1
