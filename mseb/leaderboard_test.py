@@ -18,9 +18,12 @@ import unittest
 from unittest import mock
 
 import mseb
+from mseb import encoder as encoder_lib
 from mseb import leaderboard
+from mseb import runner as runner_lib
 from mseb import task as task_lib
 from mseb import types
+from mseb.encoders import encoder_registry
 
 
 def _score(metric: str = 'accuracy', value: float = 0.9) -> types.Score:
@@ -133,6 +136,272 @@ class LeaderboardTest(unittest.TestCase):
     flattened = leaderboard.flatten_leaderboard_results([result.to_json()])
     self.assertEqual(len(flattened), 1)
     self.assertEqual(flattened[0].url, 'https://example.com')
+
+  def _make_fake_task(self) -> task_lib.MSEBTask:
+    class _FakeTask(task_lib.MSEBTask):
+      metadata = types.TaskMetadata(
+          name='fake_task',
+          description='Fake task',
+          reference='Fake reference',
+          type='FakeType',
+          category='FakeCategory',
+          main_score='accuracy',
+          revision='1.0',
+          dataset=types.Dataset(path='fake/path', revision='1.0'),
+          scores=[
+              types.Score(
+                  metric='accuracy',
+                  description='Fake accuracy',
+                  value=1.0,
+                  min=0,
+                  max=1,
+              ),
+          ],
+          eval_splits=['test'],
+          eval_langs=['en'],
+      )
+
+      def multimodal_inputs(self) -> list[types.Text]:
+        return [
+            types.Text(
+                text='hello',
+                context=types.TextContextParams(id='ex1'),
+            )
+        ]
+
+      def compute_scores(
+          self, embeddings: types.MultiModalEmbeddingCache
+      ) -> dict[str, list[types.Score]]:
+        return {
+            'test': [
+                types.Score(
+                    metric='accuracy',
+                    description='Fake accuracy',
+                    value=float(len(embeddings)),
+                    min=0,
+                    max=10,
+                )
+            ]
+        }
+
+    return _FakeTask()
+
+  def _make_fake_encoder_cls(self):
+    class _FakeEncoder(encoder_lib.MultiModalEncoder):
+
+      def _setup(self):
+        pass
+
+      def _check_input_types(
+          self, batch: Sequence[types.MultiModalObject]
+      ) -> None:
+        pass
+
+      def _encode(
+          self, batch: Sequence[types.MultiModalObject]
+      ) -> Sequence[types.TextPrediction]:
+        return [
+            types.TextPrediction(
+                prediction=f'pred:{item.context.id}',
+                context=types.PredictionContextParams(id=item.context.id),
+            )
+            for item in batch
+        ]
+
+    return _FakeEncoder
+
+  def test_run_benchmark_default_runner(self):
+    metadata = encoder_registry.EncoderMetadata(
+        name='fake_encoder',
+        encoder=self._make_fake_encoder_cls(),
+        params=lambda: {},
+        url='https://example.com/encoder',
+        base_model='fake_base',
+        tags=('speech', 'asr'),
+    )
+    task = self._make_fake_task()
+
+    with mock.patch.object(
+        encoder_registry,
+        'get_encoder_metadata',
+        autospec=True,
+        return_value=metadata,
+    ) as mock_get_metadata:
+      results = leaderboard.run_benchmark(
+          encoder_name='fake_encoder',
+          task=task,
+      )
+
+    mock_get_metadata.assert_called_once_with('fake_encoder')
+    self.assertEqual(len(results), 1)
+    self.assertEqual(results[0].name, 'fake_encoder')
+    self.assertEqual(results[0].sub_task_name, 'test')
+    self.assertEqual(results[0].url, 'https://example.com/encoder')
+    self.assertEqual(results[0].base_model, 'fake_base')
+    self.assertEqual(results[0].tags, ['speech', 'asr'])
+
+  def test_run_benchmark_default_runner_respects_explicit_metadata(self):
+    metadata = encoder_registry.EncoderMetadata(
+        name='fake_encoder',
+        encoder=self._make_fake_encoder_cls(),
+        params=lambda: {},
+        url='https://example.com/default',
+        base_model='default_base',
+        tags=('default_tag',),
+    )
+    task = self._make_fake_task()
+
+    with mock.patch.object(
+        encoder_registry,
+        'get_encoder_metadata',
+        autospec=True,
+        return_value=metadata,
+    ):
+      results = leaderboard.run_benchmark(
+          encoder_name='fake_encoder',
+          task=task,
+          url='https://example.com/override',
+          base_model='override_base',
+          tags=['override_tag'],
+      )
+
+    self.assertEqual(len(results), 1)
+    self.assertEqual(results[0].url, 'https://example.com/override')
+    self.assertEqual(results[0].base_model, 'override_base')
+    self.assertEqual(results[0].tags, ['override_tag'])
+
+  def test_run_benchmark_default_runner_unknown_encoder(self):
+    task = self._make_fake_task()
+    with self.assertRaises(ValueError):
+      leaderboard.run_benchmark(
+          encoder_name='nonexistent_encoder_name',
+          task=task,
+      )
+
+  def test_run_benchmark_explicit_runner(self):
+    encoder = self._make_fake_encoder_cls()()
+    runner = runner_lib.DirectRunner(encoder=encoder)
+    task = self._make_fake_task()
+
+    results = leaderboard.run_benchmark(
+        encoder_name='unregistered_custom_encoder',
+        runner=runner,
+        task=task,
+    )
+
+    self.assertEqual(len(results), 1)
+    self.assertEqual(results[0].name, 'unregistered_custom_encoder')
+    self.assertEqual(results[0].sub_task_name, 'test')
+
+  def test_run_benchmark_default_runner_sets_up_task_and_loads_encoder(self):
+    setup_task_calls = []
+    compute_scores_calls = 0
+
+    class _SetupRequiredTask(task_lib.MSEBTask):
+      metadata = _make_task_metadata()
+
+      def __init__(self):
+        self._evaluator = None
+
+      def setup(
+          self,
+          runner: runner_lib.EncoderRunner | None = None,
+          embeddings_cache: types.MultiModalEmbeddingCache | None = None,
+      ):
+        del embeddings_cache
+        setup_task_calls.append(runner)
+        self._evaluator = object()
+
+      def multimodal_inputs(self) -> list[types.Text]:
+        return [
+            types.Text(
+                text='hello',
+                context=types.TextContextParams(id='ex1'),
+            )
+        ]
+
+      def compute_scores(
+          self, embeddings: types.MultiModalEmbeddingCache
+      ) -> dict[str, list[types.Score]]:
+        nonlocal compute_scores_calls
+        if self._evaluator is None:
+          raise ValueError('Evaluator is not initialized. Did you call setup?')
+        compute_scores_calls += 1
+        return {'test': [_score('accuracy', float(len(embeddings)))]}
+
+    init_calls = 0
+    setup_calls = 0
+    encode_calls = 0
+
+    class _CountingEncoder(encoder_lib.MultiModalEncoder):
+
+      def __init__(self):
+        nonlocal init_calls
+        super().__init__()
+        init_calls += 1
+
+      def _setup(self):
+        nonlocal setup_calls
+        setup_calls += 1
+
+      def _check_input_types(
+          self, batch: Sequence[types.MultiModalObject]
+      ) -> None:
+        pass
+
+      def _encode(
+          self, batch: Sequence[types.MultiModalObject]
+      ) -> Sequence[types.TextPrediction]:
+        nonlocal encode_calls
+        encode_calls += 1
+        return [
+            types.TextPrediction(
+                prediction=f'pred:{item.context.id}',
+                context=types.PredictionContextParams(id=item.context.id),
+            )
+            for item in batch
+        ]
+
+    metadata = encoder_registry.EncoderMetadata(
+        name='counting_encoder',
+        encoder=_CountingEncoder,
+        params=lambda: {},
+        tags=('speech',),
+    )
+    task = _SetupRequiredTask()
+
+    with mock.patch.object(
+        encoder_registry,
+        'get_encoder_metadata',
+        autospec=True,
+        return_value=metadata,
+    ):
+      first = leaderboard.run_benchmark(
+          encoder_name='counting_encoder',
+          task=task,
+      )
+      second = leaderboard.run_benchmark(
+          encoder_name='counting_encoder',
+          task=task,
+          tags=[],
+      )
+      second_task = _SetupRequiredTask()
+      third = leaderboard.run_benchmark(
+          encoder_name='counting_encoder',
+          task=second_task,
+      )
+
+    # Each default-runner call loads and sets up a fresh encoder and task.
+    self.assertEqual(init_calls, 3)
+    self.assertEqual(setup_calls, 3)
+    self.assertEqual(encode_calls, 3)
+    self.assertEqual(compute_scores_calls, 3)
+    self.assertEqual(len(setup_task_calls), 3)
+    for runner in setup_task_calls:
+      self.assertIsInstance(runner, runner_lib.DirectRunner)
+    self.assertEqual(first[0].tags, ['speech'])
+    self.assertEqual(second[0].tags, [])
+    self.assertEqual(first[0].scores, third[0].scores)
 
 
 if __name__ == '__main__':

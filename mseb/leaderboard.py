@@ -150,14 +150,54 @@ def evaluate_task(
 
 
 def run_benchmark(
-    encoder_name: str,  # Maybe this can come from Encoder metadata?
-    runner: runner_lib.EncoderRunner,
+    encoder_name: str,
     task: task_lib.MSEBTask,
+    *,
+    runner: runner_lib.EncoderRunner | None = None,
     url: str | None = None,
     base_model: str | None = None,
     tags: list[str] | None = None,
 ) -> list[LeaderboardResult]:
-  """Run a task evaluation."""
+  """Run a task evaluation.
+
+  When `runner` is omitted, `encoder_name` must be a registered encoder: import
+  `mseb.encoders.registration` (or the module registering the encoder) and
+  parse `absl.flags` before calling, since encoder parameters may read flags.
+  A fresh encoder is loaded on every such call; to reuse a loaded encoder across
+  calls (or to configure batching, threading, or caching), pass an explicit
+  `runner`.
+
+  Args:
+    encoder_name: Encoder name used for the leaderboard results (and, when
+      `runner` is omitted, to look up the registered encoder).
+    task: Task to evaluate. When `runner` is omitted,
+      `task.setup(runner=runner)` is called before encoding; with an explicit
+      `runner`, the caller is responsible for setting up the task.
+    runner: Runner used to encode inputs. When omitted, loads the registered
+      encoder for `encoder_name` into a default `runner.DirectRunner` and fills
+      `url`, `base_model`, and `tags` from its `EncoderMetadata` when they are
+      left as `None`. Metadata is not auto-populated for an explicit `runner`.
+    url: Optional encoder info URL.
+    base_model: Optional base model name.
+    tags: Optional tag list.
+
+  Returns:
+    List of `LeaderboardResult` entries for the evaluated sub-tasks.
+  """
+  if runner is None:
+    # Imported lazily so that `LeaderboardResult` consumers do not register
+    # encoder-specific flags.
+    from mseb.encoders import encoder_registry  # pylint: disable=g-import-not-at-top
+
+    metadata = encoder_registry.get_encoder_metadata(encoder_name)
+    runner = runner_lib.DirectRunner(encoder=metadata.load())
+    if url is None:
+      url = metadata.url
+    if base_model is None:
+      base_model = metadata.base_model
+    if tags is None:
+      tags = list(metadata.tags)
+    task.setup(runner=runner)
   runner.set_task(task)
   if isinstance(runner, runner_lib.BeamRunner):
     embeddings = runner.run(task.multimodal_inputs_beam())
