@@ -12,16 +12,30 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import email.message
 import io
 import os
 from unittest import mock
+import urllib.error
+import urllib.request
+import urllib.response
 
 from absl.testing import absltest
+from absl.testing import parameterized
 from mseb import types
 from mseb import utils
 import numpy as np
 from scipy.io import wavfile
 import soundfile
+
+
+class _FakeUrlResponse(urllib.response.addinfourl):
+
+  def __init__(
+      self, body: bytes, hdrs: email.message.Message, url: str, code: int
+  ):
+    super().__init__(io.BytesIO(body), hdrs, url, code=code)
+    self.msg = 'OK'
 
 
 class UtilsTest(absltest.TestCase):
@@ -98,9 +112,23 @@ class UtilsTest(absltest.TestCase):
 
   def test_open_hf_file_passes_url_and_token(self):
     with mock.patch.object(utils.fsspec, 'open', autospec=True) as mock_open:
-      with mock.patch.dict(os.environ, {}, clear=True):
+      with (
+          mock.patch.dict(os.environ, {}, clear=True),
+          mock.patch.object(
+              utils.huggingface_hub.constants,
+              'HF_HUB_DISABLE_IMPLICIT_TOKEN',
+              True,
+          ),
+      ):
         utils.open_hf_file('google/mseb_svq', 'utts_en_us_clean.parquet')
-      with mock.patch.dict(os.environ, {'HF_TOKEN': 'env_tok'}):
+      with (
+          mock.patch.dict(os.environ, {'HF_TOKEN': 'env_tok'}, clear=True),
+          mock.patch.object(
+              utils.huggingface_hub.constants,
+              'HF_HUB_DISABLE_IMPLICIT_TOKEN',
+              False,
+          ),
+      ):
         utils.open_hf_file('google/mseb_svq', 'utts_en_us_clean.parquet')
       utils.open_hf_file(
           'google/mseb_svq', 'utts_en_us_clean.parquet', token='tok'
@@ -233,6 +261,154 @@ class SpecAugmentTest(absltest.TestCase):
     rng = np.random.default_rng(42)
     aug = utils.apply_specaugment_to_waveform(short_waveform, self.config, rng)
     self.assertLen(aug, 512)
+
+
+class ListHfFilesTest(parameterized.TestCase):
+
+  def test_get_hf_token_resolution(self):
+    with (
+        mock.patch.dict(os.environ, {}, clear=True),
+        mock.patch.object(
+            utils.huggingface_hub.constants,
+            'HF_HUB_DISABLE_IMPLICIT_TOKEN',
+            True,
+        ),
+    ):
+      self.assertEqual(utils.get_hf_token(' explicit_tok \n'), 'explicit_tok')
+      self.assertIsNone(utils.get_hf_token(None))
+
+    with (
+        mock.patch.dict(os.environ, {'HF_TOKEN': ' env_tok\n'}, clear=True),
+        mock.patch.object(
+            utils.huggingface_hub.constants,
+            'HF_HUB_DISABLE_IMPLICIT_TOKEN',
+            False,
+        ),
+    ):
+      self.assertEqual(utils.get_hf_token(None), 'env_tok')
+
+  def test_safe_redirect_handler_strips_sensitive_headers_and_blocks_schemes(
+      self,
+  ):
+    opener = utils.build_safe_url_opener()
+    handler = next(
+        h for h in opener.handlers if isinstance(h, utils.SafeRedirectHandler)
+    )
+    req = urllib.request.Request(
+        'https://huggingface.co/datasets/org/repo/resolve/main/file.parquet',
+        headers={
+            'Authorization': 'Bearer tok',
+            'Cookie': 'session=secret',
+            'Proxy-Authorization': 'Basic secret',
+            'Range': 'bytes=0-10',
+        },
+    )
+    req.add_unredirected_header('Authorization', 'Bearer tok')
+    resp = _FakeUrlResponse(
+        b'', email.message.Message(), req.full_url, code=302
+    )
+
+    same_origin = handler.redirect_request(
+        req,
+        resp,
+        302,
+        'Found',
+        email.message.Message(),
+        'https://huggingface.co/other/file.parquet',
+    )
+    self.assertIsNotNone(same_origin)
+    self.assertEqual(same_origin.get_header('Authorization'), 'Bearer tok')
+
+    cross_origin = handler.redirect_request(
+        req,
+        resp,
+        302,
+        'Found',
+        email.message.Message(),
+        'https://cdn.example.com/file.parquet',
+    )
+    self.assertIsNotNone(cross_origin)
+    self.assertFalse(cross_origin.has_header('Authorization'))
+    self.assertFalse(cross_origin.has_header('Cookie'))
+    self.assertFalse(cross_origin.has_header('Proxy-authorization'))
+    self.assertEqual(cross_origin.get_header('Range'), 'bytes=0-10')
+
+    with self.assertRaises(urllib.error.URLError):
+      handler.redirect_request(
+          req,
+          resp,
+          302,
+          'Found',
+          email.message.Message(),
+          'http://cdn.example.com/file.parquet',
+      )
+
+    http_req = urllib.request.Request('http://example.com/file')
+    with self.assertRaises(urllib.error.URLError):
+      handler.redirect_request(
+          http_req,
+          resp,
+          302,
+          'Found',
+          email.message.Message(),
+          'ftp://example.com/file',
+      )
+
+    with self.assertRaises(urllib.error.URLError):
+      opener.open('file:///etc/passwd')
+
+  def test_build_hf_dataset_url_validates_and_quotes(self):
+    self.assertEqual(
+        utils.build_hf_dataset_url('org/repo', 'dir/file name#1.parquet'),
+        'https://huggingface.co/datasets/org/repo/resolve/main/'
+        'dir/file%20name%231.parquet',
+    )
+    with self.assertRaises(ValueError):
+      utils.build_hf_dataset_url('org/repo', '../secret')
+    with self.assertRaises(ValueError):
+      utils.build_hf_dataset_url('org/repo', '/abs/path')
+
+  @parameterized.parameters(401, 403)
+  def test_list_hf_files_raises_permission_error_on_auth_failure(
+      self, status_code: int
+  ):
+    fake_response = mock.Mock(status_code=status_code)
+    http_err = utils.huggingface_hub.errors.HfHubHTTPError(
+        'Forbidden', response=fake_response
+    )
+    with (
+        mock.patch.object(
+            utils, 'get_hf_token', autospec=True, return_value=None
+        ),
+        mock.patch.object(
+            utils.huggingface_hub, 'HfApi', autospec=True
+        ) as mock_api,
+    ):
+      mock_api.return_value.list_repo_files.side_effect = http_err
+      with self.assertRaisesRegex(PermissionError, 'HF_TOKEN'):
+        utils.list_hf_files('org/repo', path='de-DE', token=None)
+
+  def test_read_hf_parquet_uses_resolved_token(self):
+    fake_file = io.BytesIO(b'parquet')
+    with (
+        mock.patch.object(
+            utils, 'get_hf_token', autospec=True, return_value='resolved_tok'
+        ),
+        mock.patch.object(
+            utils.fsspec, 'open', autospec=True, return_value=fake_file
+        ) as mock_open,
+        mock.patch.object(
+            utils.pd, 'read_parquet', autospec=True
+        ) as mock_read_parquet,
+    ):
+      result = utils.read_hf_parquet('org/repo', 'test.parquet')
+      mock_open.assert_called_once_with(
+          'https://huggingface.co/datasets/org/repo/resolve/main/test.parquet',
+          'rb',
+          headers={'Authorization': 'Bearer resolved_tok'},
+      )
+      mock_read_parquet.assert_called_once_with(fake_file)
+      self.assertEqual(result, mock_read_parquet.return_value)
 
 
 if __name__ == '__main__':

@@ -36,9 +36,15 @@ def test_dataset(dataset_class, name, **kwargs):
   """Tests a dataset for initialization and sound loading."""
   print(f"\n--- Testing {name} ---")
   with tempfile.TemporaryDirectory() as temp_dir:
-    print(f"Using temp dir: {temp_dir}")
+    init_kwargs = dict(kwargs)
+    if (
+        not init_kwargs.get("streaming")
+        or dataset_class is fsd50k.FSD50KDataset
+    ):
+      print(f"Using temp dir: {temp_dir}")
+      init_kwargs["base_path"] = temp_dir
     try:
-      ds = dataset_class(base_path=temp_dir, **kwargs)
+      ds = dataset_class(**init_kwargs)
       print(f"  Initialized {name}")
       print(f"  Length: {len(ds)}")
       if hasattr(ds, "get_task_data"):
