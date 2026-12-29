@@ -37,5 +37,10 @@ REGISTRY: registry.Registry[Normalizer] = registry.Registry(
 )
 __getattr__ = REGISTRY.bind(sys.modules[__name__])
 
+REGISTRY.register('African.V1', 'mseb.normalizers.african.AfricanNormalizer')
+REGISTRY.register(
+    'African.V1.ToneStripped',
+    'mseb.normalizers.african.AfricanNormalizer(strip_tones=True)',
+)
 REGISTRY.register('Whisper.V1', 'mseb.normalizers.whisper.WhisperNormalizer')
 # TBD: Register 'Whisper_AA.V1' once Artificial Analysis rules are finalized.
