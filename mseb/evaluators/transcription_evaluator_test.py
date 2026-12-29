@@ -71,7 +71,7 @@ class TranscriptionEvaluatorTest(absltest.TestCase):
             ),
         ],
     )
-    npt.assert_equal(len(scores), 5)
+    npt.assert_equal(len(scores), 7)
     self.assertIn('WER', scores[0].metric)
     npt.assert_equal(scores[0].value, 2 / 4)
     npt.assert_equal(scores[0].std, 0)
@@ -85,6 +85,11 @@ class TranscriptionEvaluatorTest(absltest.TestCase):
     npt.assert_equal(scores[3].value, 1)
     self.assertIn('WordCount', scores[4].metric)
     npt.assert_equal(scores[4].value, 4)
+    self.assertEqual(scores[5].metric, 'CER')
+    self.assertAlmostEqual(scores[5].value, 4 / 14)
+    npt.assert_equal(scores[5].std, 0)
+    self.assertEqual(scores[6].metric, 'CharCount')
+    npt.assert_equal(scores[6].value, 14)
 
   def test_compute_metrics_with_empty_transcript_truth(self):
     evaluator = transcription_evaluator.TranscriptionEvaluator()
@@ -121,7 +126,7 @@ class TranscriptionEvaluatorTest(absltest.TestCase):
             ),
         ],
     )
-    npt.assert_equal(len(scores), 5)
+    npt.assert_equal(len(scores), 7)
     self.assertIn('WER', scores[0].metric)
     npt.assert_equal(scores[0].value, 5 / 4)
     npt.assert_equal(scores[0].std, 1)
@@ -135,6 +140,10 @@ class TranscriptionEvaluatorTest(absltest.TestCase):
     npt.assert_equal(scores[3].value, 3)
     self.assertIn('WordCount', scores[4].metric)
     npt.assert_equal(scores[4].value, 4)
+    self.assertEqual(scores[5].metric, 'CER')
+    self.assertAlmostEqual(scores[5].value, 22 / 14)
+    self.assertEqual(scores[6].metric, 'CharCount')
+    npt.assert_equal(scores[6].value, 14)
 
   def test_compute_metrics_cjk(self):
     evaluator = transcription_evaluator.TranscriptionEvaluator()
@@ -232,26 +241,77 @@ class TranscriptionEvaluatorTest(absltest.TestCase):
 
   def test_compute_metrics_non_cjk(self):
     evaluator = transcription_evaluator.TranscriptionEvaluator()
-    # Non-CJK should not have CER and CharCount
+    # Non-CJK locales report CER and CharCount alongside WER/SER, preserving
+    # word spaces (unlike cmn_hans_cn and ja_jp).
     scores = evaluator.compute_metrics(
         transcript_by_sound_id={
-            'test': types.TextPrediction(
-                prediction='This is toast.',
-                context=types.PredictionContextParams(id='test'),
-            )
+            'sw_test': types.TextPrediction(
+                prediction='habari za asubuhi',
+                context=types.PredictionContextParams(id='sw_test'),
+            ),
+            'sw_split': types.TextPrediction(
+                prediction='habariza asubuhi',
+                context=types.PredictionContextParams(id='sw_split'),
+            ),
         },
         transcript_truths=[
             transcription_evaluator.TranscriptTruth(
-                sound_id='test',
-                text='This is a test.',
-                language='en',
+                sound_id='sw_test',
+                text='Habari za asubuhi.',
+                language='sw_ke',
+            ),
+            transcription_evaluator.TranscriptTruth(
+                sound_id='sw_split',
+                text='Habari za asubuhi.',
+                language='sw_ke',
             ),
         ],
     )
-    self.assertLen(scores, 5)
-    # WER, SER, NoResultRate, UtteranceCount, WordCount
-    self.assertEqual(scores[0].metric, 'WER')
-    self.assertEqual(scores[1].metric, 'SER')
+    # Truth normalized: "habari za asubuhi" (17 chars including 2 spaces).
+    # Utterance 1: 0 edits / 17 chars.
+    # Utterance 2: 1 space deletion ("habari za" -> "habariza") / 17 chars,
+    #              while WER has 2 word errors / 3 words.
+    self.assertLen(scores, 7)
+    by_metric = {s.metric: s.value for s in scores}
+    self.assertAlmostEqual(by_metric['WER'], 2 / 6)
+    self.assertAlmostEqual(by_metric['SER'], 0.5)
+    self.assertAlmostEqual(by_metric['CER'], 1 / 34)
+    self.assertEqual(by_metric['CharCount'], 34.0)
+
+  def test_compute_metrics_non_cjk_custom_transform_and_no_response(self):
+    evaluator = transcription_evaluator.TranscriptionEvaluator()
+    scores = evaluator.compute_metrics(
+        transcript_by_sound_id={
+            'am_ok': types.TextPrediction(
+                prediction='ሰላም ለዓለም',
+                context=types.PredictionContextParams(id='am_ok'),
+            ),
+            'am_miss': types.TextPrediction(
+                prediction=types.LLM_NO_RESPONSE_STR,
+                context=types.PredictionContextParams(id='am_miss'),
+            ),
+        },
+        transcript_truths=[
+            transcription_evaluator.TranscriptTruth(
+                sound_id='am_ok',
+                text='ሰላም\u1361ለዓለም',
+                language='am_et',
+                text_transform=lambda s: s.replace('\u1361', ' '),
+            ),
+            transcription_evaluator.TranscriptTruth(
+                sound_id='am_miss',
+                text='ጥሩ ቀን',
+                language='am_et',
+                text_transform=lambda s: s,
+            ),
+        ],
+    )
+    # 'ሰላም ለዓለም' = 8 chars (0 edits); 'ጥሩ ቀን' = 5 chars (5 deletions).
+    by_metric = {s.metric: s.value for s in scores}
+    self.assertAlmostEqual(by_metric['WER'], 2 / 4)
+    self.assertAlmostEqual(by_metric['CER'], 5 / 13)
+    self.assertEqual(by_metric['CharCount'], 13.0)
+    self.assertAlmostEqual(by_metric['NoResultRate'], 0.5)
 
 
 if __name__ == '__main__':

@@ -102,7 +102,7 @@ class RetrievalTest(absltest.TestCase):
     scores = task.compute_scores(embeddings=embeddings)
     self.assertLen(scores, len(task.sub_tasks))
     self.assertIn('test', scores)
-    self.assertLen(scores['test'], 5)
+    self.assertLen(scores['test'], 7)
     self.assertEqual(scores['test'][0].metric, 'WER')
     self.assertEqual(scores['test'][0].value, 0.25)
     self.assertEqual(scores['test'][1].metric, 'SER')
@@ -112,6 +112,12 @@ class RetrievalTest(absltest.TestCase):
     self.assertEqual(scores['test'][3].value, 2.0)
     self.assertEqual(scores['test'][4].metric, 'WordCount')
     self.assertEqual(scores['test'][4].value, 8.0)
+    self.assertEqual(scores['test'][5].metric, 'CER')
+    # 'this is a test' (14 chars, 0 edits) + 'this is another test' (20 chars)
+    # vs 'this is a different test' ('another' -> 'a different': 8 edits).
+    self.assertAlmostEqual(scores['test'][5].value, 8 / 34)
+    self.assertEqual(scores['test'][6].metric, 'CharCount')
+    self.assertEqual(scores['test'][6].value, 34.0)
 
   def test_transcription_task_setup(self):
     task = MockTranscriptionTask()

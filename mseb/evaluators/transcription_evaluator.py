@@ -64,10 +64,9 @@ def cer(value: float = 0.0, std: float | None = None):
   )
 
 
-# Locales for which a character error rate is reported in addition to the
-# word-based metrics, because words are not whitespace-delimited (or are only
-# inconsistently so) in these writing systems.
-_CJK_LOCALES = frozenset({'cmn_hans_cn', 'ja_jp', 'ko_kr'})
+# Locales where spaces do not delimit words and are stripped before computing
+# character error rate.
+_SPACE_REMOVAL_LOCALES = frozenset({'cmn_hans_cn', 'ja_jp'})
 
 # OpenCC configuration for Traditional Chinese -> Simplified Chinese. The
 # '.json' suffix is required when the package's bundled config directory is not
@@ -118,12 +117,14 @@ def text_transform(language: str) -> Callable[[str], str]:
 class TranscriptionEvaluator:
   """Evaluator for transcription tasks.
 
-  In addition to the word-based metrics, a character error rate is reported for
-  CJK locales, where whitespace does not delimit words. The same text
-  normalization is applied to the reference and the hypothesis as for the
-  word-based metrics, plus language-specific transformations: traditional
-  characters are converted to simplified ones with OpenCC for `cmn_hans_cn`,
-  and whitespace is stripped for `cmn_hans_cn` and `ja_jp`.
+  Reports word-based metrics (`WER`, `SER`, `WordCount`), utterance-level
+  status metrics (`NoResultRate`, `UtteranceCount`), and character-based
+  metrics (`CER`, `CharCount`) for all locales. The same text normalization is
+  applied to the reference and the hypothesis as for the word-based metrics,
+  plus CJK-specific transformations: traditional characters are converted to
+  simplified ones with OpenCC for `cmn_hans_cn`, and whitespace is stripped for
+  `cmn_hans_cn` and `ja_jp` (spaces are preserved for `ko_kr` and
+  space-delimited locales).
   """
 
   def compute_predictions(
@@ -235,19 +236,20 @@ class TranscriptionEvaluator:
         word_count_score,
     ]
     scores.extend(
-        self._compute_cjk_metrics(transcript_by_sound_id, transcript_truths)
+        self._compute_cer_metrics(transcript_by_sound_id, transcript_truths)
     )
     return scores
 
-  def _compute_cjk_metrics(
+  def _compute_cer_metrics(
       self,
       transcript_by_sound_id: Mapping[str, types.TextPrediction],
       transcript_truths: Sequence[TranscriptTruth],
   ) -> list[types.Score]:
-    """Returns CER and CharCount over the CJK subset of `transcript_truths`.
+    """Returns CER and CharCount over `transcript_truths`.
 
-    Returns an empty list if none of the truths are in a CJK locale, so that
-    non-CJK evaluations are unaffected.
+    Applies each truth's `text_transform`, plus OpenCC `tc2sc` for
+    `cmn_hans_cn` and whitespace stripping for `cmn_hans_cn` and `ja_jp`.
+    Spaces are preserved for `ko_kr` and all non-CJK locales.
 
     Args:
       transcript_by_sound_id: The predicted transcripts, keyed by sound id.
@@ -257,9 +259,6 @@ class TranscriptionEvaluator:
 
     for transcript_truth in transcript_truths:
       locale = transcript_truth.language.lower().replace('-', '_')
-      if locale not in _CJK_LOCALES:
-        continue
-
       transcript = transcript_by_sound_id[transcript_truth.sound_id]
 
       hyp = (
@@ -269,16 +268,21 @@ class TranscriptionEvaluator:
       )
       # Apply the same text norm as the word-based metrics, and any
       # CJK-specific transforms on top of it.
-      transforms = [transcript_truth.text_transform]
+      transforms: list[Callable[[str], str]] = (
+          [transcript_truth.text_transform]
+          if transcript_truth.text_transform is not None
+          else []
+      )
       if locale == 'cmn_hans_cn':
         transforms.append(tc2sc)
-      if locale in {'cmn_hans_cn', 'ja_jp'}:
+      if locale in _SPACE_REMOVAL_LOCALES:
         transforms.append(_remove_spaces)
+      char_transform = _compose(transforms) if transforms else None
       char_error_count, ref_char_count = metrics.compute_character_errors(
           truth=transcript_truth.text,
           hypothesis=hyp,
-          reference_transform=_compose(transforms),
-          hypothesis_transform=_compose(transforms),
+          reference_transform=char_transform,
+          hypothesis_transform=char_transform,
       )
       cer_values.append(
           types.WeightedValue(value=char_error_count, weight=ref_char_count)
