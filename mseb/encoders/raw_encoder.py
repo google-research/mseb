@@ -68,7 +68,7 @@ def spectrogram_transform(x: np.ndarray) -> np.ndarray:
 
 def _hertz_to_mel(frequencies_hertz: float | int) -> np.ndarray:
   """Converts hertz to mel."""
-  return 1127.0 * np.log(1.0 + (frequencies_hertz / 700.0))
+  return 1127.0 * np.log(1.0 + (frequencies_hertz / 700.0))  # pyrefly: ignore[bad-return]
 
 
 def linear_to_mel_weight_matrix(

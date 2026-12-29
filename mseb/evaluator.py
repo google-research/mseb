@@ -149,7 +149,7 @@ def compute_weighted_average_and_std(
   mean = np.sum(values) / weight  # pyrefly: ignore[no-matching-overload]
   std = (
       np.average(
-          (np.where(weights == 0, values, values / weights) - mean) ** 2,  # pyrefly: ignore[no-matching-overload]
+          (np.where(weights == 0, values, values / weights) - mean) ** 2,  # pyrefly: ignore[no-matching-overload, unsupported-operation]
           weights=weights,
       )
       ** 0.5
@@ -182,7 +182,7 @@ def top_1(
 ]:
   """Returns the top-1 value and index along the last axis of scores."""
   top_id = np.argmax(scores, axis=-1, keepdims=True)
-  return np.take_along_axis(scores, top_id, axis=-1), top_id  # pyrefly: ignore[bad-argument-type, bad-return]
+  return np.take_along_axis(scores, top_id, axis=-1), top_id  # pyrefly: ignore[bad-argument-type, bad-return, no-matching-overload]
 
 
 def top_k(scores: jaxtyping.Float[jaxtyping.Array, '*B N'], k: int) -> tuple[
@@ -196,7 +196,7 @@ def top_k(scores: jaxtyping.Float[jaxtyping.Array, '*B N'], k: int) -> tuple[
   if k == 0:
     return scores[..., :0], np.empty(scores.shape[:-1] + (0,), dtype=np.intp)  # pyrefly: ignore[bad-return]
   ids_k = np.argpartition(scores, -k, axis=-1)[..., -k:]
-  values_k = np.take_along_axis(scores, ids_k, axis=-1)  # pyrefly: ignore[bad-argument-type]
+  values_k = np.take_along_axis(scores, ids_k, axis=-1)  # pyrefly: ignore[bad-argument-type, no-matching-overload]
   order = np.argsort(values_k, axis=-1)[..., ::-1]
   return (  # pyrefly: ignore[bad-return]
       np.take_along_axis(values_k, order, axis=-1),
@@ -210,4 +210,4 @@ def top_inf(scores: jaxtyping.Float[jaxtyping.Array, '*B N']) -> tuple[
 ]:
   """Returns values and indices sorted descending along the last axis."""
   ids = np.argsort(-scores, axis=-1)
-  return np.take_along_axis(scores, ids, axis=-1), ids  # pyrefly: ignore[bad-argument-type, bad-return]
+  return np.take_along_axis(scores, ids, axis=-1), ids  # pyrefly: ignore[bad-argument-type, bad-return, no-matching-overload]
